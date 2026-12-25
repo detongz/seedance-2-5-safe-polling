@@ -26,11 +26,12 @@ A dependency-free Python 3.8+ client for Seedance 2.5 and Seedance 2.5 Flash vid
 
 ### Step 1 — Get an API key with a Seedance group
 
-Open the console sign-in / registration link below and create a key under **API Keys**:
+Open the registration link below and create a key under **API Keys**:
 
-- **Sign up / sign in to get an API key:** <https://api.hop-base.com/login?inv=d8cb8ays&utm_source=github&utm_medium=readme&utm_campaign=seedance25_safe_poll>
+- **Sign up / register to get an API key:** <https://api.hop-base.com/login?tab=register&inv=d8cb8ays&utm_source=github&utm_medium=readme&utm_campaign=seedance25_safe_poll>  
+  Check Terms → Google / GitHub 1-click  
   (This is an **independent partner referral link, no extra cost** to you. The author is an independent partner, not a HopBase employee, and receives a referral commission when you sign up through it.)
-- **Clean sign-in link without a referral code (same console, same prices):** <https://api.hop-base.com/login>
+- **Clean link without referral code (same console, same prices):** <https://api.hop-base.com/login>
 
 Attach the group that matches your model IDs (one key can include multiple groups):
 
@@ -41,7 +42,7 @@ Attach the group that matches your model IDs (one key can include multiple group
 
 On overseas 2.5 standard, `1080p` and `4k` also depend on your group's supported tiers; where unavailable, the API returns **400** instead of downgrading. Seedance 2.5 Flash is `480p` / `720p` only.
 
-Note on costs: `GET /api/v1/models/pricing`, `GET /v1/models`, `GET /v1/usage`, and task polling `GET` are **$0** and do not require a positive balance (`GET /v1/models` also consumes no concurrency slot). Generating videos requires prepaid USD balance (minimum top-up **$10**, with any payment-method fee shown separately on the Recharge page before you pay). No free trial credit or free generation key is promised here.
+Note on costs: `GET /api/v1/models/pricing`, `GET /v1/models`, `GET /v1/usage`, and task polling `GET` are **$0** and do not require a positive balance (`GET /v1/models` also consumes no concurrency slot). Generating videos requires prepaid USD balance (minimum top-up **$10**, with any payment-method fee shown separately on the top-up page before you pay). No free trial credit or free generation key is promised here.
 
 ### Step 2 — Preview offline (no key, 0 HTTP calls)
 

@@ -490,5 +490,21 @@ class SafePollClientTests(unittest.TestCase):
                              "match statement is Python 3.10+, not 3.8 compatible")
 
 
+class ReadmeCtaTests(unittest.TestCase):
+    def test_main_cta_register_tab_and_inv(self):
+        with open(os.path.join(REPO_ROOT, "README.md"), encoding="utf-8") as f:
+            readme = f.read()
+        self.assertIn(
+            "https://api.hop-base.com/login?tab=register&inv=d8cb8ays&utm_source=github",
+            readme,
+        )
+        self.assertIn("tab=register", readme)
+        self.assertIn("inv=d8cb8ays", readme)
+        self.assertIn("Check Terms → Google / GitHub 1-click", readme)
+        self.assertEqual(readme.count("hop-base.com/" + "?inv="), 0)
+        self.assertEqual(readme.count("//" + "login"), 0)
+        self.assertNotIn("re" + "charge", readme.lower())
+
+
 if __name__ == "__main__":
     unittest.main()
