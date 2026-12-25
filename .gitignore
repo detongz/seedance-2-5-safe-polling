@@ -1,0 +1,11 @@
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+.env
+.env.*
+seedance_last_task.json
+*.state.json
+outputs/
+.DS_Store
