@@ -1,0 +1,153 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Seedance 2.5 API Safe Polling Client — Stop Double Billing on Timeout (Python)</title>
+  <meta name="description" content="Zero-dependency Python client for Seedance 2.5 &amp; 2.5 Flash: single-POST guard, task-ID recovery after timeouts, 0-POST resume polling, and root usage.cost_usd billing. No Seedance 2.6 or Veo on HopBase.">
+  <meta property="og:title" content="Seedance 2.5 API Safe Polling Client — Prevent Double Billing on Timeout">
+  <meta property="og:description" content="Dependency-free Python 3.8+ client that never blind-resubmits POST /v1/video/generate, recovers task IDs via free GET task list, resumes polling with 0 POSTs, and reads root usage.cost_usd.">
+  <meta property="og:type" content="website">
+  <meta property="og:url" content="https://detongz.github.io/seedance-2-5-safe-polling/">
+  <link rel="canonical" href="https://detongz.github.io/seedance-2-5-safe-polling/">
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@type": "WebApplication",
+    "name": "Seedance 2.5 API Safe Polling Client",
+    "applicationCategory": "DeveloperApplication",
+    "operatingSystem": "Any (Python 3.8+)",
+    "url": "https://detongz.github.io/seedance-2-5-safe-polling/",
+    "codeRepository": "https://github.com/detongz/seedance-2-5-safe-polling",
+    "license": "https://opensource.org/licenses/MIT",
+    "description": "Zero-dependency Python 3.8+ safe polling client and CLI for Seedance 2.5 and Seedance 2.5 Flash video generation (with Kling 4.5 style 202 envelope parsing). Prevents double billing on socket timeouts, 429 and 5xx via a single-POST guard, bounded task-list recovery without resubmission, 0-POST --resume-task-id polling, and pre-flight parameter validation; reconciles spend from root usage.cost_usd instead of CNY usage.cost. Targets Seedance 2.5 IDs live on HopBase (no Seedance 2.6 and no Veo on HopBase as of 2026-12-25).",
+    "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" }
+  }
+  </script>
+  <style>
+    :root {
+      --bg: #080c14;
+      --panel: #131c2e;
+      --border: #23304a;
+      --text: #e6edf7;
+      --muted: #93a4be;
+      --accent: #38bdf8;
+      --green: #34d399;
+      --amber: #fbbf24;
+    }
+    * { box-sizing: border-box; }
+    body { margin: 0; background: var(--bg); color: var(--text); font: 16px/1.6 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, sans-serif; }
+    main, header, footer { max-width: 980px; margin: 0 auto; padding: 24px 20px; }
+    h1 { font-size: 1.85rem; line-height: 1.25; margin: 8px 0 12px; }
+    h2 { font-size: 1.25rem; margin: 28px 0 10px; color: var(--accent); }
+    a { color: var(--accent); }
+    code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0.9em; background: rgba(148,163,184,0.12); padding: 2px 5px; border-radius: 4px; }
+    pre { background: #0b111e; border: 1px solid var(--border); border-radius: 10px; padding: 14px; overflow-x: auto; }
+    pre code { background: none; padding: 0; }
+    .panel { background: var(--panel); border: 1px solid var(--border); border-radius: 12px; padding: 16px 18px; margin: 14px 0; }
+    .warn { border-color: rgba(251,191,36,0.45); }
+    .badge { display: inline-block; font-size: 0.78rem; color: var(--green); border: 1px solid rgba(52,211,153,0.4); border-radius: 999px; padding: 2px 10px; }
+    .btn { display: inline-block; background: var(--accent); color: #06101d; font-weight: 700; padding: 11px 18px; border-radius: 8px; text-decoration: none; margin: 6px 8px 6px 0; }
+    .btn.secondary { background: transparent; color: var(--accent); border: 1px solid var(--accent); }
+    table { width: 100%; border-collapse: collapse; font-size: 0.92rem; display: block; overflow-x: auto; }
+    th, td { border-bottom: 1px solid var(--border); text-align: left; padding: 8px 10px; white-space: nowrap; }
+    .muted { color: var(--muted); font-size: 0.9rem; }
+  </style>
+</head>
+<body>
+  <header>
+    <span class="badge">MIT · Zero Dependencies · Python 3.8+ · Offline Mock Tested</span>
+    <h1>Seedance 2.5 API Safe Polling Client: Stop Double Billing on Timeout</h1>
+    <p>A dependency-free Python 3.8+ client and CLI for <strong>Seedance 2.5</strong> and <strong>Seedance 2.5 Flash</strong> video generation on HopBase that refuses to blind-resubmit <code>POST /v1/video/generate</code> after socket timeouts, HTTP 429, or 5xx responses. It recovers task IDs through the free task list and resumes polling an existing task with <strong>zero POST requests</strong>.</p>
+    <div class="panel warn">
+      <strong>Availability honesty (verified 2026-12-25):</strong> HopBase currently lists <strong>Seedance 2.0, Seedance 2.5, and Seedance 2.5 Flash</strong> — <strong>no Seedance 2.6 and no Google Veo</strong> (0 model IDs in the live pricing feed). Always confirm reachability on your own key group with <code>GET /v1/models</code> ($0 preflight).
+    </div>
+    <p>
+      <a class="btn" href="https://api.hop-base.com/login?tab=register&inv=d8cb8ays&amp;utm_source=github_pages&amp;utm_medium=tool&amp;utm_campaign=seedance25_safe_poll" target="_blank" rel="sponsored noopener">Get a Seedance 2.5 API key on HopBase ↗</a>
+      <a class="btn secondary" href="https://github.com/detongz/seedance-2-5-safe-polling" target="_blank" rel="noopener">View Source &amp; Tests on GitHub</a>
+    </p>
+    <p class="muted">Check Terms → Google / GitHub 1-click · Partner referral link (independent partner, no extra cost to you; author receives a referral commission on signup).</p>
+  </header>
+
+  <main>
+    <section>
+      <h2>Why Blind Retries Double Your Bill</h2>
+      <ul>
+        <li><strong>Accepted video tasks cannot be cancelled.</strong> If <code>POST /v1/video/generate</code> reaches the server, a task starts and reserves balance even if your client times out before reading the response.</li>
+        <li><strong>A new POST creates a new, separately billed task.</strong> Retrying the same POST after a socket timeout can turn one 5-second clip into two billed clips.</li>
+        <li><strong>Client timeout ≠ failed task.</strong> Tasks that genuinely reach <code>failed</code> status are unbilled ($0), and pre-generation 4xx validation/quota rejections are unbilled — but a timeout leaves the server-side task running.</li>
+        <li><strong>Polling GET is free ($0).</strong> <code>GET /v1/video/tasks/{task_id}</code> and <code>GET /v1/video/tasks</code> cost $0 and consume no generation concurrency slot.</li>
+      </ul>
+    </section>
+
+    <section>
+      <h2>How This Client Prevents Double Billing</h2>
+      <ol>
+        <li><strong>Single-POST guard per client instance:</strong> a second <code>submit_once()</code> raises <code>SingleSubmitGuardError</code>. No auto-retry on 4xx, 429, 5xx, timeouts, or connection resets.</li>
+        <li><strong>Bounded list-diff recovery:</strong> snapshots known task IDs before POST; after an ambiguous outcome, adopts the task only when exactly 1 matching new candidate appears (POST count stays 1). With 0 or multiple candidates it raises <code>RecoveryError</code> and never guesses.</li>
+        <li><strong>Explicit resume with 0 POSTs:</strong> <code>--resume-task-id</code> (or <code>resume_task_id</code> in Python) skips submission entirely and polls until <code>completed</code> or <code>failed</code>.</li>
+        <li><strong>Pre-flight parameter guard (0 HTTP calls on invalid input):</strong> blocks silently ignored <code>size</code>/<code>seconds</code>/<code>aspect_ratio</code>, auto-duration <code>duration: -1</code> (30s balance reservation on 2.5), string numbers/booleans, and Flash <code>1080p</code>/<code>4k</code> locally.</li>
+        <li><strong>Correct billing field &amp; envelopes:</strong> reads actual USD from root-level <code>usage.cost_usd</code> (never CNY <code>usage.cost</code>), handles both Seedance HTTP 200 nested <code>task.id</code> and Kling-style HTTP 202 top-level <code>id</code> envelopes (tested with <code>kling-v4-5-preview</code>).</li>
+      </ol>
+    </section>
+
+    <section>
+      <h2>Verified Seedance 2.5 List Prices (Snapshot 2026-12-25)</h2>
+      <p class="muted">Source: <code>GET https://api.hop-base.com/api/v1/models/pricing</code> (official USD list prices per 1M video tokens before group multiplier; actual charge = list price × your key's group multiplier, settled in <code>usage.cost_usd</code>). Standard group multipliers from official announcement <code>media-and-models-update-20261204</code>.</p>
+      <table>
+        <thead>
+          <tr><th>Model ID</th><th>Group</th><th>Resolution</th><th>List no_ref ($/1M tok)</th><th>List with_ref ($/1M tok)</th><th>Std mult</th><th>5s 720p est. list / after std mult</th></tr>
+        </thead>
+        <tbody>
+          <tr><td><code>dreamina-seedance-2-5-260628</code></td><td>Seedance overseas</td><td>720p (480p same)</td><td>10.7</td><td>6.4</td><td>0.75</td><td>$1.1556 / $0.8667</td></tr>
+          <tr><td><code>dreamina-seedance-2-5-260628</code></td><td>Seedance overseas</td><td>1080p</td><td>11.7</td><td>7</td><td>0.75</td><td>—</td></tr>
+          <tr><td><code>dreamina-seedance-2-5-flash-261115</code></td><td>Seedance overseas</td><td>480p / 720p only</td><td>7</td><td>4.3</td><td>0.74</td><td>$0.756 / $0.55944</td></tr>
+          <tr><td><code>doubao-seedance-2-5-260628-a</code></td><td>Seedance China (Doubao)</td><td>720p (480p same)</td><td>10.294</td><td>6.176</td><td>0.67</td><td>$1.111752 / $0.74487384</td></tr>
+          <tr><td><code>doubao-seedance-2-5-flash-261115-a</code></td><td>Seedance China (Doubao)</td><td>480p / 720p only</td><td>6.765</td><td>4.118</td><td>0.65</td><td>—</td></tr>
+        </tbody>
+      </table>
+      <p class="muted">Estimates assume 16:9 reference pixels, 24 fps, 0s input video, no reference media (1280×720 → 108,000 tokens per 5s via <code>(duration × W × H × fps) ÷ 1024</code>); actual billing uses measured <code>task.usage.completion_tokens</code> and root <code>usage.cost_usd</code>. 4K's lower per-token rate still yields ~$4.5684 list for 5s 4K on Overseas 2.5 because 4K has 9× the pixels of 720p. Kling 4.5 Preview (<code>kling-v4-5-preview</code>) per-second list reference on HopBase: $0.2206/s at 1080p, $0.0588/s at 480p.</p>
+      <p class="muted">Group mismatch returns 404: <code>dreamina-*</code> needs a key with <code>Seedance overseas</code> group; <code>doubao-*</code> (ends <code>-a</code>) needs <code>Seedance China (Doubao)</code> group. Completed video URLs expire 24 hours after completion (HTTP 410 afterwards) — download promptly.</p>
+    </section>
+
+    <section>
+      <h2>Quickstart (Copy &amp; Run)</h2>
+      <pre><code># 1. Offline dry-run: validate payload and print price estimate (no key, 0 HTTP calls)
+python3 seedance_safe_poll.py --dry-run \
+  --model dreamina-seedance-2-5-flash-261115 \
+  --duration 5 --resolution 720p --ratio 16:9 \
+  --prompt "A paper boat drifting down a calm stream"
+
+# 2. Free $0 model reachability check on your key (GET /v1/models only)
+export HOPBASE_API_KEY="YOUR_API_KEY"
+python3 seedance_safe_poll.py --check-models --model dreamina-seedance-2-5-flash-261115
+
+# 3. Submit once and poll safely (saves task_id immediately for crash recovery)
+python3 seedance_safe_poll.py \
+  --model dreamina-seedance-2-5-flash-261115 \
+  --duration 5 --resolution 720p --ratio 16:9 \
+  --prompt "A slow tracking shot of a paper boat on water"
+
+# 4. Resume after timeout / Ctrl+C with 0 POSTs
+python3 seedance_safe_poll.py --resume-task-id vt_YOUR_TASK_ID --poll-interval 5
+
+# Run the offline unit test suite (stdlib unittest, mock HTTP, 0 network)
+python3 -m unittest discover -s tests</code></pre>
+      <p class="muted">Clone source: <code>git clone https://github.com/detongz/seedance-2-5-safe-polling.git</code> · Full parameter traps and envelope reference: <a href="https://github.com/detongz/seedance-2-5-safe-polling#readme" target="_blank" rel="noopener">README.md</a> · Machine-readable summary: <a href="llms.txt">llms.txt</a>.</p>
+    </section>
+
+    <section class="panel">
+      <h2 style="margin-top:0;">Get Access &amp; Disclosure</h2>
+      <p>Attach the <code>Seedance overseas</code> or <code>Seedance China (Doubao)</code> group to your API key in the console for the model ID prefix you call.</p>
+      <p><a class="btn" href="https://api.hop-base.com/login?tab=register&inv=d8cb8ays&amp;utm_source=github_pages&amp;utm_medium=tool&amp;utm_campaign=seedance25_safe_poll" target="_blank" rel="sponsored noopener">Open HopBase Registration (Seedance 2.5 listed now) ↗</a></p>
+      <p>Check Terms → Google / GitHub 1-click. This is an <strong>independent partner referral link, at no extra cost</strong> to you. The author is an independent partner, not a HopBase employee, and receives a referral commission when you sign up through it.</p>
+      <p>Note on costs: <code>GET /api/v1/models/pricing</code>, <code>GET /v1/models</code>, <code>GET /v1/usage</code>, and task polling <code>GET</code> are $0 and do not require a positive balance. Generating videos requires prepaid USD balance (minimum top-up $10, around $10.67 w/ card fee in a Dec 23, 2026 card preview; payment-method fee is shown separately on the top-up page before you pay). No free trial credit or free generation key is promised here.</p>
+      <p>Same console without referral parameters: <a href="https://api.hop-base.com/login" rel="noopener">Clean link without referral code</a> · Official pricing page: <a href="https://hop-base.com/pricing" target="_blank" rel="noopener">hop-base.com/pricing</a> · Official Seedance guide: <a href="https://hop-base.com/en/docs/media/seedance" target="_blank" rel="noopener">Seedance integration docs</a>.</p>
+    </section>
+  </main>
+
+  <footer class="muted">
+    <p>Related tools by the same maintainer: <a href="https://detongz.github.io/video-api-cost-calculator/">AI Video API Cost Calculator</a> (Kling 4.5 / Seedance 2.5, Nano Banana 3 $0.0336 batch calc, DeepSeek UTC+8 peak clock) · <a href="https://detongz.github.io/video-api-arena/">Video API Arena</a> (spec comparator &amp; Opus 5.6 pitfalls). License: MIT.</p>
+  </footer>
+</body>
+</html>

@@ -4,6 +4,9 @@ A dependency-free Python 3.8+ client for Seedance 2.5 and Seedance 2.5 Flash vid
 
 **HopBase currently lists Seedance 2.0/2.5, NOT 2.6 or Veo.** This client targets the Seedance 2.5 model IDs that are actually live in the public catalog today (`dreamina-*` Overseas and `doubao-*` China). Always verify reachability with `GET /v1/models` on your own API key.
 
+- **Live overview & AI-readable summary:** [Live tool page](https://detongz.github.io/seedance-2-5-safe-polling/) · [llms.txt](llms.txt) · [Single-file client `seedance_safe_poll.py`](seedance_safe_poll.py)
+- **Searchable scope:** Seedance 2.5 API Python client · Seedance 2.5 Flash timeout retry protection · Kling 4.5 / HTTP `202` task envelope status polling parser · async video API safe polling · anti double-billing guard · `usage.cost_usd` USD reconciliation.
+
 ## Why blind retries double your bill
 
 - Video tasks **cannot be cancelled**. If a `POST /v1/video/generate` reaches the server, a task starts and reserves balance even if your client times out before reading the response.
