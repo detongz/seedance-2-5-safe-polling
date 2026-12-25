@@ -7,6 +7,9 @@ A dependency-free Python 3.8+ client for Seedance 2.5 and Seedance 2.5 Flash vid
 - **Live overview & AI-readable summary:** [Live tool page](https://detongz.github.io/seedance-2-5-safe-polling/) · [llms.txt](llms.txt) · [Single-file client `seedance_safe_poll.py`](seedance_safe_poll.py)
 - **Searchable scope:** Seedance 2.5 API Python client · Seedance 2.5 Flash timeout retry protection · Kling 4.5 / HTTP `202` task envelope status polling parser · async video API safe polling · anti double-billing guard · `usage.cost_usd` USD reconciliation.
 
+> **Video Walkthrough (EP1):** Watch [Kling 4.5 vs Seedance 2.5: Why a $1.10 AI Video Can Cost $2.20](https://youtu.be/dSJHotzgc0s) on YouTube.
+> Covers the timeout double-billing trap, free `GET /v1/video/tasks` recovery, and `usage.cost_usd` reconciliation.
+
 ## Why blind retries double your bill
 
 - Video tasks **cannot be cancelled**. If a `POST /v1/video/generate` reaches the server, a task starts and reserves balance even if your client times out before reading the response.
