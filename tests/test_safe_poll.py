@@ -868,7 +868,7 @@ class ReadmeCtaTests(unittest.TestCase):
         )
         self.assertIn("tab=register", readme)
         self.assertIn("inv=d8cb8ays", readme)
-        self.assertIn("Check Terms → Google / GitHub 1-click", readme)
+        self.assertIn("On Create account, enter your email and the six-digit verification code. Review the terms and check the box if you agree, then select Next.", readme)
         self.assertEqual(readme.count("hop-base.com/" + "?inv="), 0)
         self.assertEqual(readme.count("//" + "login"), 0)
         self.assertNotIn("/plugins/payment", readme.lower())

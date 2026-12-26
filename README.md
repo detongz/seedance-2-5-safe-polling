@@ -52,13 +52,13 @@ It checks a timeout, HTTP 429, HTTP 503 and a 2xx response with no ID. In each c
 ### Step 1 — Pre-payment check & API key with a Seedance group
 
 **Before You Pay — 4-Step Verification Path:**
-1. Open the registration link below (or the neutral clean link without referral code) → **Check Terms → Google / GitHub 1-click**.
+1. Use the registration link below and follow the email verification steps. If you already have an account, use the clean link without a referral code.
 2. Open the console **Recharge** page before paying to verify live credited amount, payment-method fee, and minimum top-up threshold (a past Dec 23, 2026 preview showed $10 minimum top-up / ~$10.67 w/ card fee; live rates and fees vary; no free trial credit is promised).
 3. Create an API key under **API Keys**, attach the matching Seedance group, and run `$0 GET /v1/models` (`--check-models`).
 4. After your first real run, verify your settled `usage.cost_usd` inside your account (final USD, multiplier already included) and Console → Usage CSV.
 
 - **Sign up / register to get an API key:** <https://api.hop-base.com/login?tab=register&inv=d8cb8ays&utm_source=github&utm_medium=readme&utm_campaign=seedance25_safe_poll>  
-  Check Terms → Google / GitHub 1-click  
+  On Create account, enter your email and the six-digit verification code. Review the terms and check the box if you agree, then select Next.<br>
   (Disclosure: I may earn a commission on eligible purchases through this partner link, at no extra cost to you — your pricing does not change; the author is an independent partner, not a HopBase employee, and no commission is earned merely from signup.)
 - **Backup registration link (if UTM params are stripped, keeps `tab=register&inv=d8cb8ays`):** <https://api.hop-base.com/login?tab=register&inv=d8cb8ays>
 - **Clean link without referral code (same console, same prices):** <https://api.hop-base.com/login> · **Official pricing:** <https://hop-base.com/pricing>
