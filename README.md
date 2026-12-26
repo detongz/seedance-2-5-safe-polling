@@ -1,6 +1,6 @@
-# Seedance 2.5 API Safe Polling Client: Stop Double Billing on Timeout
+# Seedance 2.5 in Python · Resume a video task after a timeout
 
-A dependency-free Python 3.8+ client for Seedance 2.5 and Seedance 2.5 Flash video generation that refuses to blind-resubmit `POST /v1/video/generate` after timeouts, HTTP 429, or 5xx responses, recovers task IDs through the free task list, and resumes polling an existing task with **zero POST requests**.
+This Python 3.8+ client for Seedance 2.5 and 2.5 Flash attempts one video submission per client instance. A lost submit response stops the default workflow. Once you verify the original task ID, resume polling it with **zero new POST requests**.
 
 **HopBase currently lists Seedance 2.0/2.5, NOT 2.6 or Veo.** This client targets the Seedance 2.5 model IDs that are actually live in the public catalog today (`dreamina-*` Overseas and `doubao-*` China). Always verify reachability with `GET /v1/models` on your own API key.
 
@@ -14,16 +14,28 @@ A dependency-free Python 3.8+ client for Seedance 2.5 and Seedance 2.5 Flash vid
 
 - Accepted video tasks **cannot be cancelled**. If a `POST /v1/video/generate` reaches the server and is accepted, a task starts and reserves balance even if your client times out before reading the response.
 - **GET poll timeout (you already have `task_id`):** safe to resume polling `GET /v1/video/tasks/{task_id}` at **$0** (0 POSTs, no concurrency slot used).
-- **POST submit timeout (no `task_id` returned):** do **not** blindly re-POST — a second accepted submission is a separately billed task. Inspect the free API task list (`GET /v1/video/tasks`, `--list-recent`) first.
-- **Shared / concurrent account caveat:** On a shared account, even a single new task can belong to another submitter. If you lost the ID, verify ownership before resuming rather than auto-assuming ownership or blindly resubmitting.
+- **POST timed out before you got an ID.** Stop the submitting process. Use `python3 seedance_safe_poll.py --list-recent` to inspect recent [API tasks](https://hop-base.com/en/docs/media/seedance#task-list). Compare IDs with your request logs and the console. Only resume a task you can match to your request. If two submissions both succeed, each may incur a charge.
+- **Shared account example.** Your request times out before reaching the server. A teammate submits the same model. The single new task belongs to them. A matching model and timestamp cannot establish ownership. Leave the cost unresolved until you verify the ID.
 - **Billing & terminal states:** For [Kling](https://hop-base.com/en/docs/media/kling) and [Seedance](https://hop-base.com/en/docs/media/seedance), count each task's final `usage.cost_usd` once — it already includes the rate multiplier (do not multiply again). Failed jobs can show `$0` when unbilled, and pending/in-progress jobs omit `usage.cost_usd` until settlement; track settled, failed, and pending tasks separately.
 
-### What the current client does (and its scope limit)
+### Reproduce the shared account case offline
+
+From the repository root, run this mock test with no API key or network access.
+
+```bash
+python3 -m unittest discover \
+  -s tests -v \
+  -k shared_account_single_match
+```
+
+It checks a timeout, HTTP 429, HTTP 503 and a 2xx response with no ID. In each case the default client makes one simulated submission, never polls the other task and writes no task ID.
+
+### How recovery works
 
 1. **Single-POST guard per client instance:** `VideoClient.submit_once()` raises `SingleSubmitGuardError` on a second POST call. It never auto-retries `POST` on `400/401/402/403/404`, `429`, `5xx`, socket timeouts, or connection resets.
-2. **List-diff helper on ambiguous submit (single-writer scope only):** before POST, the client snapshots `known_ids` from free `GET /v1/video/tasks`. After a timeout / connection error / 429 / 5xx, current `recover_task_id_after_ambiguous_submit()` diffs new tasks matching the model ID:
-   - Exactly **1** new candidate → current code automatically adopts that `task_id` and continues polling (`recovered_without_resubmit: true`, POST count stays `1`). **Important limitation:** because `GET /v1/video/tasks` has no client-supplied idempotency key, this single-candidate auto-adopt is only safe for **single-writer / isolated accounts**. On a shared or concurrent account, even 1 new task can belong to another submitter — verify ownership via `--list-recent` and Console before running `--resume-task-id` instead of relying on automatic adoption.
-   - **0 or multiple** candidates (or baseline list unavailable) → raises `RecoveryError` with candidate IDs and tells you to run `--list-recent` and resume with `--resume-task-id`. **It never re-POSTs.**
+2. **Changed default for lost IDs.** The CLI stops with exit code 1 and the library raises `RecoveryError`. Neither polls a guessed task. A new CLI invocation with a prompt can submit a new paid job.
+   - **Only for an isolated account** where your process is the sole submitter, you can opt into `--single-writer-recovery` on the original submission. Never repeat a submission just to add this flag. The client compares the task list before and after a transport error, 429 or 5xx. It can infer one new ID from a matching model and recent timestamp (`recovered_without_resubmit: true`). This is a heuristic.
+   - No match, multiple matches, missing metadata or an unavailable baseline stop automatic selection. A 2xx response without an ID always requires manual confirmation.
 3. **Explicit resume mode:** `resume_task_id` (Python) or `--resume-task-id` (CLI) skips `POST` entirely (`post_calls == 0`).
 4. **Bounded polling:** `GET` retries happen only on `429` (respecting `Retry-After`) and `5xx`/transient network errors, capped by `--max-wait`, `--poll-interval`, and `--max-poll-errors`. `401/402/403/404` stop immediately. If the local deadline expires, you get the exact `--resume-task-id` command instead of a resubmission.
 5. **Pre-flight parameter guard (0 HTTP calls on invalid input):** silently ignored OpenAI-style fields, `duration=-1` (30-second balance pre-authorization), wrong types, and Flash `1080p`/`4k` are rejected locally before any request leaves your machine.
@@ -93,11 +105,13 @@ python3 seedance_safe_poll.py \
 
 What happens:
 - Validates parameters locally (0 HTTP calls on bad input).
-- Fetches public list prices, verifies `model` appears in `GET /v1/models`, snapshots existing task IDs.
-- Sends **one** `POST /v1/video/generate`, immediately saves `task_id` to `seedance_last_task.json`, prints the resume command to stderr, and polls every `--poll-interval` seconds (default `5`).
+- Fetches public list prices and verifies that your key lists the model in `GET /v1/models`. Only `--single-writer-recovery` takes a task list snapshot before submission.
+- Sends **one** `POST /v1/video/generate`. When the API returns the ID, the CLI saves it to `seedance_last_task.json`, prints the resume command to stderr and polls every `--poll-interval` seconds (default `5`).
 - Prints a JSON object to stdout on completion, including `task_id`, `completion_tokens`, `cost_usd` (from root `usage.cost_usd`), `outputs`, `post_calls_in_process`, and `recovered_without_resubmit`. Progress logs go to stderr so stdout pipes cleanly into `jq` or Python. Exit code `0` = completed, `2` = task `failed` (unbilled, not resubmitted) or pre-flight input error, `1` = stopped on API/transport/recovery error (never auto-resubmitted).
 
 ### Step 5 — Resume after Ctrl+C, client timeout, or terminal close (0 POSTs)
+
+If a submission loses its ID, an existing `seedance_last_task.json` can still contain a previous job. Verify the ID against the console and your logs. Use a separate `--state-file` path for each job. The CLI never resumes a file automatically.
 
 ```bash
 python3 seedance_safe_poll.py --resume-task-id vt_YOUR_TASK_ID --poll-interval 5
@@ -120,7 +134,8 @@ python3 seedance_safe_poll.py --list-recent
 | `--generate-audio` | off (`false` sent explicitly) | Pass flag to send `generate_audio: true` (2.5 API default is `true` if omitted) |
 | `--allow-auto-duration` | off | Explicitly allow `duration: -1` (30s balance reservation on 2.5) |
 | `--resume-task-id` | none | Poll existing task ID with **0 POSTs** |
-| `--list-recent` | off | Print recent API tasks with IDs, statuses and root `cost_usd` (0 POSTs) |
+| `--list-recent` | off | Show recent task IDs, models, creation times (Unix seconds if known), statuses and USD amounts. Missing values stay null. |
+| `--single-writer-recovery` | off | Allow inference only on the original submission from an exclusive account. Keep off for shared accounts. |
 | `--dry-run` | off | Validate payload and print price estimate offline (0 HTTP calls, no key needed) |
 | `--check-models` | off | Call **$0 `GET /v1/models`** and exit (0 POSTs) |
 | `--group-mult` / `HOPBASE_GROUP_MULT` | model standard rate | Group multiplier used for pre-submit estimate display only |
@@ -244,7 +259,7 @@ python3 -m py_compile seedance_safe_poll.py
 python3 -m unittest discover -s tests
 ```
 
-The test suite covers: `200` nested `task.id` + root `usage.cost_usd`, `202` top-level `id` comparison, `402` (`insufficient_balance` and `insufficient_quota`) never retried, `5xx`/`429`/socket-timeout ambiguous submits never blind-resubmitting (single-candidate list recovery keeps POST count at 1; 0 or multiple candidates raise `RecoveryError`), direct second-`submit_once` guard, `--resume-task-id` guaranteeing `POST == 0`, root `cost_usd` vs CNY `cost` separation, HTTP `200` + `task.status == "failed"` unbilled exit without resubmission, poll `429` `Retry-After` and `503` bounded retry, non-retryable poll `401`, pre-flight rejection of `size`/`seconds`/`aspect_ratio`/`duration=-1`/Flash `4k` with 0 HTTP calls, `--dry-run` offline with no key, `--check-models` issuing only `$0 GET /v1/models`, and Python 3.8 grammar compatibility.
+The offline suite checks task envelopes, balance errors, polling backoff, billing fields, missing IDs, blank resume IDs, shared accounts and opt-in single-writer recovery. All HTTP calls in these tests use mocks.
 
 ## Official references
 

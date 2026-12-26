@@ -141,7 +141,9 @@ def run_main(argv, opener):
 
 class SafePollClientTests(unittest.TestCase):
     def setUp(self):
-        self.tmpdir = tempfile.mkdtemp(prefix="ssp_test_")
+        temp_dir = tempfile.TemporaryDirectory(prefix="ssp_test_")
+        self.addCleanup(temp_dir.cleanup)
+        self.tmpdir = temp_dir.name
         self.state_file = os.path.join(self.tmpdir, "state.json")
 
     def test_200_task_id_nested_and_root_cost_usd(self):
@@ -223,7 +225,7 @@ class SafePollClientTests(unittest.TestCase):
         ], op)
         self.assertEqual(code, 1)
         self.assertEqual(op.count("POST", "/v1/video/generate"), 1)
-        self.assertEqual(op.count("GET", "/v1/video/tasks"), 1)  # pre-POST baseline only
+        self.assertEqual(op.count("GET", "/v1/video/tasks"), 0)
         self.assertIn("402", err_s)
         self.assertNotIn(TEST_KEY, err_s)
 
@@ -235,6 +237,93 @@ class SafePollClientTests(unittest.TestCase):
         ], op)
         self.assertEqual(code, 1)
         self.assertEqual(len(op.posts()), 1)
+
+    def test_shared_account_single_match_is_not_ownership(self):
+        # Our POST never reached the server. A different worker created the only new task.
+        other = {"id": "vt_other", "model": SEEDANCE_MODEL, "created": time.time()}
+        for failure in (socket.timeout("timeout"), (503, {"error": {"message": "busy"}}),
+                        (429, {"error": {"message": "limit"}}), (200, {"task": {}})):
+            with self.subTest(failure=str(failure)):
+                op = ScriptedOpener(base_routes(
+                    {}, failure, {"vt_other": [(200, {"id": "vt_other", "status": "completed",
+                                                       "usage": {"cost_usd": 1.50}})]},
+                    list_after=[other], list_before=[]))
+                code, out, err = run_main([
+                    "--model", SEEDANCE_MODEL, "--prompt", "test", "--state-file", self.state_file
+                ], op)
+                self.assertEqual(op.count("POST", "/v1/video/generate"), 1)
+                self.assertEqual(op.count("GET", "/v1/video/tasks/vt_other"), 0)
+                self.assertEqual(op.count("GET", "/v1/video/tasks"), 0)
+                self.assertFalse(os.path.exists(self.state_file))
+                self.assertEqual((code, out), (1, ""))
+                self.assertIn("--list-recent", err)
+                self.assertIn("--resume-task-id", err)
+                self.assertNotIn("vt_other", err)
+
+    def test_blank_response_id_cannot_replace_or_resume_a_previous_job(self):
+        ssp.save_state(self.state_file, "vt_old", SEEDANCE_MODEL)
+        op = ScriptedOpener(base_routes({}, (200, {"task": {"id": "   "}}), {}))
+        code, out, err = run_main([
+            "--model", SEEDANCE_MODEL, "--prompt", "test", "--state-file", self.state_file
+        ], op)
+        self.assertEqual((code, out), (1, ""))
+        self.assertEqual(op.count("POST"), 1)
+        self.assertEqual(op.count("GET", "/v1/video/tasks/vt_old"), 0)
+        self.assertIn("older job", err)
+        with open(self.state_file, encoding="utf-8") as saved:
+            self.assertEqual(json.load(saved)["task_id"], "vt_old")
+
+    def test_single_writer_incomplete_or_unreliable_candidates_stop(self):
+        now = time.time()
+        candidate = {"id": "vt_one", "model": SEEDANCE_MODEL, "created": now}
+        for update in ({"model": ""}, {"created": None}, {"created": now - 3600},
+                       {"created": now + 3600}, {"model": "different"}):
+            with self.subTest(update=update):
+                client = mock.Mock()
+                client.list_recent_tasks.return_value = [dict(candidate, **update)]
+                with self.assertRaises(ssp.RecoveryError):
+                    ssp.recover_task_id_after_ambiguous_submit(
+                        client, SEEDANCE_MODEL, set(), now, sleep=lambda _: None,
+                        max_checks=1, single_writer=True)
+                client.get_task.assert_not_called()
+                client.submit_once.assert_not_called()
+
+    def test_blank_resume_id_with_prompt_cannot_fall_through_to_paid_path(self):
+        for blank in ("", "   "):
+            op = ScriptedOpener(lambda *args: self.fail("unexpected HTTP with a blank resume ID"))
+            code, _, err = run_main(["--resume-task-id", blank, "--prompt", "test"], op)
+            self.assertEqual(code, 2)
+            self.assertEqual(op.count("POST"), 0)
+            self.assertIn("Empty --resume-task-id", err)
+
+    def test_manual_listing_never_submits_or_treats_unknown_cost_as_zero(self):
+        rows = [{"id": "vt_candidate", "status": "processing", "created": 1234567890}]
+        op = ScriptedOpener(base_routes({}, None, [], list_before=rows))
+        code, out, _ = run_main(["--list-recent"], op)
+        self.assertEqual(code, 0)
+        self.assertEqual(op.count("POST"), 0)
+        self.assertEqual(op.count("GET", "/v1/video/tasks"), 1)
+        candidate = json.loads(out)["tasks"][0]
+        self.assertEqual(candidate["created_unix"], 1234567890)
+        self.assertIsNone(candidate["cost_usd"])
+
+    def test_unavailable_baseline_never_allows_guessing(self):
+        for invalid in ({}, {"tasks": None}, {"tasks": {}}):
+            client = ssp.VideoClient(TEST_KEY, opener=ScriptedOpener(lambda *args: (200, invalid)))
+            with self.assertRaises(ssp.RecoveryError):
+                client.list_recent_tasks()
+        stub = mock.Mock()
+        with self.assertRaises(ssp.RecoveryError):
+            ssp.recover_task_id_after_ambiguous_submit(
+                stub, SEEDANCE_MODEL, None, time.time(), single_writer=True)
+        stub.list_recent_tasks.assert_not_called()
+
+    def test_library_recovery_requires_explicit_single_writer(self):
+        client = mock.Mock()
+        with self.assertRaises(ssp.RecoveryError):
+            ssp.recover_task_id_after_ambiguous_submit(
+                client, SEEDANCE_MODEL, set(), time.time(), sleep=lambda _: None)
+        client.list_recent_tasks.assert_not_called()
 
     def test_5xx_on_submit_recovers_via_free_list_without_second_post(self):
         now = time.time()
@@ -248,7 +337,7 @@ class SafePollClientTests(unittest.TestCase):
             {}, (503, {"error": {"message": "upstream temporarily unavailable"}}), {"vt_from_503": polls},
             list_after=list_after, list_before=[]))
         code, out, err_s = run_main([
-            "--model", SEEDANCE_MODEL, "--prompt", "sunset harbor", "--poll-interval", "0",
+            "--single-writer-recovery", "--model", SEEDANCE_MODEL, "--prompt", "sunset harbor", "--poll-interval", "0",
             "--state-file", self.state_file,
         ], op)
         self.assertEqual(code, 0, err_s)
@@ -273,7 +362,7 @@ class SafePollClientTests(unittest.TestCase):
                 {"id": "vt_timeout_rec", "model": SEEDANCE_MODEL, "status": "processing", "created": now}
             ], list_before=[]))
         code, out, err_s = run_main([
-            "--model", SEEDANCE_MODEL, "--prompt", "ocean wave", "--poll-interval", "0",
+            "--single-writer-recovery", "--model", SEEDANCE_MODEL, "--prompt", "ocean wave", "--poll-interval", "0",
             "--state-file", self.state_file,
         ], op)
         self.assertEqual(code, 0, err_s)
@@ -303,7 +392,8 @@ class SafePollClientTests(unittest.TestCase):
         ]
         op = ScriptedOpener(base_routes(
             {}, (500, {"error": {"message": "internal"}}), {}, list_after=two_new, list_before=[]))
-        args = make_args(["--model", SEEDANCE_MODEL, "--prompt", "x", "--state-file", self.state_file])
+        args = make_args(["--single-writer-recovery", "--model", SEEDANCE_MODEL, "--prompt", "x",
+                          "--state-file", self.state_file])
         client = ssp.VideoClient(TEST_KEY, opener=op)
         with self.assertRaises(ssp.RecoveryError) as ctx:
             ssp.run_job(args, client, sleep=lambda s: None)
@@ -516,7 +606,8 @@ class SeoGeoFilesTests(unittest.TestCase):
 
         site = "https://detongz.github.io/seedance-2-5-safe-polling/"
 
-        robots = open(os.path.join(REPO_ROOT, "robots.txt"), encoding="utf-8").read()
+        with open(os.path.join(REPO_ROOT, "robots.txt"), encoding="utf-8") as f:
+            robots = f.read()
         self.assertIn("Sitemap: " + site + "sitemap.xml", robots)
         groups, disallows, cur_uas = {}, {}, []
         for raw in robots.splitlines() + [""]:
@@ -548,7 +639,8 @@ class SeoGeoFilesTests(unittest.TestCase):
         for u in entries:
             self.assertEqual(u.find("sm:lastmod", ns).text, "2026-12-25")
 
-        llms = open(os.path.join(REPO_ROOT, "llms.txt"), encoding="utf-8").read()
+        with open(os.path.join(REPO_ROOT, "llms.txt"), encoding="utf-8") as f:
+            llms = f.read()
         self.assertIn(site, llms)
         self.assertIn("Seedance 2.5", llms)
         self.assertIn("Seedance 2.6", llms)
@@ -567,7 +659,8 @@ class SeoGeoFilesTests(unittest.TestCase):
                 self.assertEqual(qs.get("tab"), ["register"])
                 self.assertEqual(qs.get("inv"), ["d8cb8ays"])
 
-        html_text = open(os.path.join(REPO_ROOT, "index.html"), encoding="utf-8").read()
+        with open(os.path.join(REPO_ROOT, "index.html"), encoding="utf-8") as f:
+            html_text = f.read()
         self.assertNotIn("//" + "login", html_text)
         self.assertNotIn("/plugins/payment", html_text.lower())
         self.assertNotIn("payment-epay", html_text.lower())

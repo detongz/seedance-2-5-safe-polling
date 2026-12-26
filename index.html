@@ -3,10 +3,10 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Seedance 2.5 API Safe Polling Client — Stop Double Billing on Timeout (Python)</title>
+  <title>Seedance 2.5 in Python · Resume video tasks after a timeout</title>
   <meta name="description" content="Zero-dependency Python client for Seedance 2.5 &amp; 2.5 Flash: single-POST guard, task-ID recovery after timeouts, 0-POST resume polling, and root usage.cost_usd billing. No Seedance 2.6 or Veo on HopBase.">
-  <meta property="og:title" content="Seedance 2.5 API Safe Polling Client — Prevent Double Billing on Timeout">
-  <meta property="og:description" content="Dependency-free Python 3.8+ client that never blind-resubmits POST /v1/video/generate, recovers task IDs via free GET task list, resumes polling with 0 POSTs, and reads root usage.cost_usd.">
+  <meta property="og:title" content="Seedance 2.5 in Python · Resume video tasks after a timeout">
+  <meta property="og:description" content="Lost the task ID? Check ownership before polling. Reproduce a shared-account timeout offline and resume a verified video task without another submission.">
   <meta property="og:type" content="website">
   <meta property="og:url" content="https://detongz.github.io/seedance-2-5-safe-polling/">
   <link rel="canonical" href="https://detongz.github.io/seedance-2-5-safe-polling/">
@@ -20,7 +20,7 @@
     "url": "https://detongz.github.io/seedance-2-5-safe-polling/",
     "codeRepository": "https://github.com/detongz/seedance-2-5-safe-polling",
     "license": "https://opensource.org/licenses/MIT",
-    "description": "Zero-dependency Python 3.8+ safe polling client and CLI for Seedance 2.5 and Seedance 2.5 Flash video generation (with Kling 4.5 style 202 envelope parsing). Prevents double billing on socket timeouts, 429 and 5xx via a single-POST guard, bounded task-list recovery without resubmission, 0-POST --resume-task-id polling, and pre-flight parameter validation; reconciles spend from root usage.cost_usd instead of CNY usage.cost. Targets Seedance 2.5 IDs live on HopBase (no Seedance 2.6 and no Veo on HopBase as of 2026-12-25).",
+    "description": "Python 3.8+ client for Seedance 2.5 and Seedance 2.5 Flash. Stops after a lost submit response by default, resumes verified IDs without a new POST, and reads final USD charges from usage.cost_usd.",
     "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" }
   }
   </script>
@@ -43,6 +43,7 @@
     a { color: var(--accent); }
     code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0.9em; background: rgba(148,163,184,0.12); padding: 2px 5px; border-radius: 4px; }
     pre { background: #0b111e; border: 1px solid var(--border); border-radius: 10px; padding: 14px; overflow-x: auto; }
+    #offline-check + p + pre { white-space: pre-wrap; overflow-wrap: anywhere; }
     pre code { background: none; padding: 0; }
     .panel { background: var(--panel); border: 1px solid var(--border); border-radius: 12px; padding: 16px 18px; margin: 14px 0; overflow-wrap: anywhere; }
     .warn { border-color: rgba(251,191,36,0.45); }
@@ -53,7 +54,7 @@
     th, td { border-bottom: 1px solid var(--border); text-align: left; padding: 8px 10px; white-space: nowrap; }
     .muted { color: var(--muted); font-size: 0.9rem; overflow-wrap: anywhere; }
     @media (max-width: 640px) {
-      main, header, footer { padding: 16px 14px; }
+      main, header, footer { padding: 16px 14px; overflow-wrap: anywhere; }
       h1 { font-size: 1.45rem; }
       .btn { display: block; text-align: center; margin: 8px 0; }
     }
@@ -62,7 +63,7 @@
 <body>
   <header>
     <span class="badge">MIT · Zero Dependencies · Python 3.8+ · Offline Mock Tested</span>
-    <h1>Seedance 2.5 API Safe Polling Client: Stop Double Billing on Timeout</h1>
+    <h1>Seedance 2.5 in Python · Resume a video task after a timeout</h1>
     <p>A dependency-free Python 3.8+ client and CLI for <strong>Seedance 2.5</strong> and <strong>Seedance 2.5 Flash</strong> video generation on HopBase that enforces a single-POST guard on <code>POST /v1/video/generate</code>, helps inspect the free task list after ambiguous submits, and resumes polling an existing <code>task_id</code> with <strong>zero POST requests</strong>.</p>
     <div class="panel warn">
       <strong>Availability honesty (verified 2026-12-25):</strong> HopBase currently lists <strong>Seedance 2.0, Seedance 2.5, and Seedance 2.5 Flash</strong> — <strong>no Seedance 2.6 and no Google Veo</strong> (0 model IDs in the live pricing feed). Always confirm reachability on your own key group with <code>GET /v1/models</code> ($0 preflight).
@@ -94,17 +95,22 @@
       <ul>
         <li><strong>Accepted video tasks cannot be cancelled.</strong> If <code>POST /v1/video/generate</code> reaches the server and is accepted, a task starts and reserves balance even if your client times out before reading the response.</li>
         <li><strong>GET poll timeout (you already have <code>task_id</code>):</strong> safe to resume polling <code>GET /v1/video/tasks/{task_id}</code> at <strong>$0</strong> (0 POSTs, no generation concurrency slot used).</li>
-        <li><strong>POST submit timeout (no <code>task_id</code> returned):</strong> do not blindly re-POST — a second accepted submission is a separately billed task. Inspect the free API task list <code>GET /v1/video/tasks</code> (<code>--list-recent</code>) first.</li>
-        <li><strong>Shared / concurrent account caveat:</strong> On a shared account, even a single new task can belong to another submitter. If you lost the ID, verify ownership before resuming (do not auto-assume ownership or blindly resubmit).</li>
+        <li><strong>POST timed out before you got an ID.</strong> The client stops by default. Run <code>python3 seedance_safe_poll.py --list-recent</code> to inspect recent <a href="https://hop-base.com/en/docs/media/seedance#task-list">API tasks</a>. Match the ID to your request logs and console before resuming. If two submissions both succeed, each may incur a charge.</li>
+        <li><strong>Shared account example.</strong> Your POST times out before reaching the server. A teammate submits the same model. The only new task is theirs. Leave your cost unresolved until you verify ownership.</li>
         <li><strong>Billing &amp; terminal states:</strong> For <a href="https://hop-base.com/en/docs/media/kling" target="_blank" rel="noopener">Kling</a> and <a href="https://hop-base.com/en/docs/media/seedance" target="_blank" rel="noopener">Seedance</a>, count each task's final <code>usage.cost_usd</code> once — it already includes the rate multiplier (do not multiply again). Failed jobs can show <code>$0</code>, and pending/in-progress jobs omit <code>usage.cost_usd</code> until settlement; track settled, failed, and pending jobs separately.</li>
       </ul>
     </section>
 
     <section>
-      <h2>What the Current Client Does (and Its Scope Limit)</h2>
+      <h2 id="offline-check">Test a lost response offline</h2>
+      <p>From the repository root, run this mock test without a key or network access.</p>
+      <pre><code>python3 -m unittest discover -s tests -k shared_account_single_match -v</code></pre>
+      <p>Each case simulates one submission. After a timeout, 429, 503 or 2xx with no ID, the default client never polls the other task or saves its ID.</p>
+      <p><strong>Restarting after a timeout?</strong> A previous job’s ID can still be in <code>seedance_last_task.json</code>. Verify it against your logs and the console. Use a separate <code>--state-file</code> for each job.</p>
+      <h2>How recovery works</h2>
       <ol>
         <li><strong>Single-POST guard per client instance:</strong> a second <code>submit_once()</code> raises <code>SingleSubmitGuardError</code>. No auto-retry on 4xx, 429, 5xx, timeouts, or connection resets.</li>
-        <li><strong>List-diff helper (single-writer scope only):</strong> current <code>recover_task_id_after_ambiguous_submit()</code> snapshots known task IDs before POST and auto-adopts when exactly 1 new candidate appears (raising <code>RecoveryError</code> on 0 or multiple). <strong>Honest limitation:</strong> because the API list has no client-supplied idempotency key, a single new task on a <em>shared or concurrent account</em> does <strong>not</strong> prove ownership — verify ownership via <code>--list-recent</code> and Console before running <code>--resume-task-id</code> instead of relying on automatic adoption.</li>
+        <li><strong>Changed default for lost IDs.</strong> The CLI stops with exit code 1. The library raises <code>RecoveryError</code>. On an isolated account with just one submitter, <code>--single-writer-recovery</code> on the original submission opts into task-list matching after transport errors, 429 or 5xx. One new model and time match is only a guess. Keep the flag off on shared accounts. Never rerun a paid submission to add it.</li>
         <li><strong>Explicit resume with 0 POSTs:</strong> <code>--resume-task-id</code> (or <code>resume_task_id</code> in Python) skips submission entirely and polls until <code>completed</code> or <code>failed</code>.</li>
         <li><strong>Pre-flight parameter guard (0 HTTP calls on invalid input):</strong> blocks silently ignored <code>size</code>/<code>seconds</code>/<code>aspect_ratio</code>, auto-duration <code>duration: -1</code> (30s balance reservation on 2.5), string numbers/booleans, and Flash <code>1080p</code>/<code>4k</code> locally.</li>
         <li><strong>Correct billing field &amp; envelopes:</strong> reads final USD from root-level <code>usage.cost_usd</code> (already includes your group multiplier; never CNY <code>usage.cost</code>), handles both Seedance HTTP 200 nested <code>task.id</code> and Kling-style HTTP 202 top-level <code>id</code> envelopes (tested with <code>kling-v4-5-preview</code>).</li>
@@ -142,13 +148,13 @@ python3 seedance_safe_poll.py --dry-run \
 export HOPBASE_API_KEY="YOUR_API_KEY"
 python3 seedance_safe_poll.py --check-models --model dreamina-seedance-2-5-flash-261115
 
-# 3. Submit once and poll safely (saves task_id immediately for crash recovery)
+# 3. Paid generation. Run once only if you intend to submit a new task.
 python3 seedance_safe_poll.py \
   --model dreamina-seedance-2-5-flash-261115 \
   --duration 5 --resolution 720p --ratio 16:9 \
   --prompt "A slow tracking shot of a paper boat on water"
 
-# 4. Resume after timeout / Ctrl+C with 0 POSTs
+# 4. Resume only after verifying this is your original task ID (0 POSTs)
 python3 seedance_safe_poll.py --resume-task-id vt_YOUR_TASK_ID --poll-interval 5
 
 # Run the offline unit test suite (stdlib unittest, mock HTTP, 0 network)

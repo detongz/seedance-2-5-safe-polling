@@ -4,6 +4,7 @@
 Rules enforced by design:
 - Never blind-resubmit POST /v1/video/generate (single POST guard per client).
 - Ambiguous submit outcomes (timeout / connection drop / 429 / 5xx) never trigger a new POST.
+- A lost response does not authorize using someone else's task. List matching is opt-in only.
 - resume_task_id skips POST completely (0 POSTs) and only polls with free GETs.
 - Actual USD charge is read from root-level usage.cost_usd (usage.cost is CNY, not USD).
 """
@@ -148,7 +149,7 @@ def extract_task_id(obj):
     tid = node.get("id")
     if not tid and isinstance(obj, dict):
         tid = obj.get("task_id")
-    return tid if isinstance(tid, str) and tid else None
+    return tid if isinstance(tid, str) and tid.strip() == tid and tid else None
 
 
 def extract_status(obj):
@@ -393,7 +394,9 @@ class VideoClient:
         limit = max(1, min(100, int(limit)))
         url = self.base_host + VIDEO_TASKS_PATH + "?page=1&limit=" + str(limit)
         data = self._request("GET", url, timeout=self.timeout_get)
-        return data.get("tasks") or []
+        if not isinstance(data, dict) or not isinstance(data.get("tasks"), list):
+            raise RecoveryError("Task list response missing a tasks array. Check the console.")
+        return data["tasks"]
 
     def submit_once(self, payload):
         if self.post_calls >= 1:
@@ -409,13 +412,19 @@ class VideoClient:
             timeout=self.timeout_get)
 
 
+VERIFY_TASK = ("Do not resubmit. Check --list-recent and console records. A single match does not "
+               "prove ownership. A prior state file may refer to an older job. "
+               "Only after verifying the original ID, use --resume-task-id <ID>.")
+
+
 def recover_task_id_after_ambiguous_submit(client, model, known_ids, started_wall,
-                                           sleep=None, max_checks=4):
+                                           sleep=None, max_checks=4, *, single_writer=False):
+    """Optional heuristic for exclusive submitters. Never infer ownership by default."""
+    if single_writer is not True:
+        raise RecoveryError("Submit outcome unknown. " + VERIFY_TASK)
     sleep = sleep or time.sleep
     if known_ids is None:
-        raise RecoveryError(
-            "Submit outcome unknown and baseline task list unavailable. Never blind-resubmit. "
-            "Run --list-recent or check console, then re-run with --resume-task-id <ID>.")
+        raise RecoveryError("Baseline task list unavailable. " + VERIFY_TASK)
     for i in range(max_checks):
         sleep(3.0 if i == 0 else 5.0)
         try:
@@ -425,25 +434,23 @@ def recover_task_id_after_ambiguous_submit(client, model, known_ids, started_wal
         cands = {}
         for t in tasks:
             tid = extract_task_id(t)
-            if not tid or tid in known_ids:
+            if tid and tid in known_ids:
                 continue
             tm = unwrap_task(t).get("model")
             if tm and tm != model:
                 continue
             cts = created_ts(t)
-            if cts is not None and cts < started_wall - 60:
+            if not tid or not tm or cts is None:
+                raise RecoveryError("Task list lacks ID, model or creation time. " + VERIFY_TASK)
+            # Timestamps may be rounded to whole seconds. Reject stale or future entries.
+            if not started_wall - 1 <= cts <= time.time() + 1:
                 continue
             cands[tid] = t
         if len(cands) == 1:
             return next(iter(cands)), True
         if len(cands) > 1:
-            raise RecoveryError(
-                "Multiple new candidate tasks after ambiguous submit; refusing to guess. "
-                "Candidates: {}. Re-run with --resume-task-id <ID> (POST is never auto-retried).".format(
-                    ", ".join(sorted(cands))))
-    raise RecoveryError(
-        "No unique new task found after ambiguous submit. POST resubmission stays disabled. "
-        "Check --list-recent / console, then resume with --resume-task-id <ID>.")
+            raise RecoveryError("Multiple new candidate tasks. " + VERIFY_TASK)
+    raise RecoveryError("No unique new task found. " + VERIFY_TASK)
 
 
 def poll_task(client, task_id, max_wait=1800.0, interval=5.0, max_errors=12,
@@ -493,6 +500,8 @@ def run_job(args, client, sleep=None, monotonic=None):
         raise ValueError("--extra-json must decode to a JSON object")
 
     resume_tid = (args.resume_task_id or "").strip()
+    if args.resume_task_id is not None and not resume_tid:
+        raise ValueError("Empty --resume-task-id. Refusing to start a new submission.")
     recovered = False
     started_wall = None
     if resume_tid:
@@ -516,12 +525,19 @@ def run_job(args, client, sleep=None, monotonic=None):
         if args.model not in model_ids:
             raise ValueError(
                 "Model {} is not returned by $0 GET /v1/models for this key (attach correct group, e.g. Seedance overseas for dreamina-* or Seedance China (Doubao) for doubao-*).".format(args.model))
+        single_writer = getattr(args, "single_writer_recovery", False) is True
         known_ids = None
-        try:
-            known_ids = {extract_task_id(t) for t in client.list_recent_tasks(limit=100) if extract_task_id(t)}
-        except (TransportError, ApiError):
-            print("warning: could not snapshot task list before POST; ambiguous submit will require manual --resume-task-id",
-                  file=sys.stderr)
+        if single_writer:
+            try:
+                baseline = client.list_recent_tasks(limit=100)
+                ids = {extract_task_id(t) for t in baseline}
+                if None not in ids:
+                    known_ids = ids
+            except (TransportError, ApiError, RecoveryError):
+                pass
+            if known_ids is None:
+                print("warning: task list unavailable. Any lost ID will require manual verification.",
+                      file=sys.stderr)
         print("estimate: {} tok / list=${} / list*{}=${} (actual = root usage.cost_usd)".format(
             est["tokens_est"], est["cost_list_usd"], est["group_mult"], est["cost_list_x_mult_usd"]), file=sys.stderr)
         started_wall = time.time()
@@ -529,19 +545,17 @@ def run_job(args, client, sleep=None, monotonic=None):
             submitted = client.submit_once(payload)
             task_id = extract_task_id(submitted)
             if not task_id:
-                raise RecoveryError("Submit 2xx response had no task.id / id; refusing to resubmit.")
-        except ApiError as e:
-            if e.status in NON_RETRYABLE_SUBMIT_STATUS:
+                raise RecoveryError("Submit 2xx response had no task.id / id. " + VERIFY_TASK)
+        except (ApiError, TransportError) as e:
+            if isinstance(e, ApiError) and e.status in NON_RETRYABLE_SUBMIT_STATUS:
                 raise
+            reason = "HTTP {}".format(e.status) if isinstance(e, ApiError) else "timeout/transport error"
+            if not single_writer:
+                raise RecoveryError("No confirmed task ID after {}. ".format(reason) + VERIFY_TASK) from e
             task_id, recovered = recover_task_id_after_ambiguous_submit(
-                client, args.model, known_ids, started_wall, sleep=sleep)
-            print("recovered task_id from free task list after submit HTTP {} (no resubmit): {}".format(
-                e.status, task_id), file=sys.stderr)
-        except TransportError:
-            task_id, recovered = recover_task_id_after_ambiguous_submit(
-                client, args.model, known_ids, started_wall, sleep=sleep)
-            print("recovered task_id from free task list after submit timeout/transport error (no resubmit): {}".format(
-                task_id), file=sys.stderr)
+                client, args.model, known_ids, started_wall, sleep=sleep, single_writer=True)
+            print("single-writer heuristic after {} (no resubmit), inferred task_id={}".format(
+                reason, task_id), file=sys.stderr)
 
         save_state(args.state_file, task_id, args.model)
         print("task_id={} (saved to {}). Resume any time with --resume-task-id {}".format(
@@ -588,6 +602,9 @@ def build_arg_parser():
     p.add_argument("--group-mult", default=None, help="Group multiplier for estimate display only")
     p.add_argument("--job-id", default=None)
     p.add_argument("--resume-task-id", default=None, help="Existing task ID to poll (0 POST requests)")
+    p.add_argument("--single-writer-recovery", action="store_true",
+                   help="Opt into task-list inference only when this process is the sole submitter "
+                        "on the account. Never use on a shared account. Default: stop and verify.")
     p.add_argument("--extra-json", default=None, help="Extra safe JSON fields object (silent-ignore keys rejected)")
     p.add_argument("--dry-run", action="store_true", help="Print validated payload + estimate; 0 HTTP calls, no key needed")
     p.add_argument("--check-models", action="store_true", help="Run $0 GET /v1/models and exit (0 POST)")
@@ -648,7 +665,8 @@ def main(argv=None, opener=None):
             for t in client.list_recent_tasks(limit=20):
                 _, c = extract_tokens_and_cost_usd(t)
                 tasks.append({"task_id": extract_task_id(t), "model": unwrap_task(t).get("model"),
-                              "status": extract_status(t), "cost_usd": dec_str(c)})
+                              "created_unix": created_ts(t), "status": extract_status(t),
+                              "cost_usd": dec_str(c)})
             print(json.dumps({"tasks": tasks, "post_calls": client.post_calls}, ensure_ascii=False, indent=2))
             return 0
         if not args.resume_task_id and not args.prompt.strip():
