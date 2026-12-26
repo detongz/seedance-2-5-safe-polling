@@ -5,7 +5,8 @@
 - Live Overview Page: https://detongz.github.io/seedance-2-5-safe-polling/
 - Source Repository: https://github.com/detongz/seedance-2-5-safe-polling
 - README (full parameter traps, tables, library usage): https://github.com/detongz/seedance-2-5-safe-polling#readme
-- Raw Single-File Client (`seedance_safe_poll.py`): https://raw.githubusercontent.com/detongz/seedance-2-5-safe-polling/main/seedance_safe_poll.py
+- Python client (single file): https://detongz.github.io/seedance-2-5-safe-polling/seedance_safe_poll.py
+- Review the source on GitHub: https://github.com/detongz/seedance-2-5-safe-polling/blob/main/seedance_safe_poll.py
 - Public Pricing Feed (no auth, $0): https://api.hop-base.com/api/v1/models/pricing
 - Companion Cost Calculator (Kling 4.5 / Seedance 2.5 / Nano Banana 3 $0.0336 batch / DeepSeek UTC+8 clock): https://detongz.github.io/video-api-cost-calculator/
 - Verified Price Snapshot Date: 2026-12-25
