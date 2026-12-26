@@ -8,36 +8,42 @@ A dependency-free Python 3.8+ client for Seedance 2.5 and Seedance 2.5 Flash vid
 - **Searchable scope:** Seedance 2.5 API Python client · Seedance 2.5 Flash timeout retry protection · Kling 4.5 / HTTP `202` task envelope status polling parser · async video API safe polling · anti double-billing guard · `usage.cost_usd` USD reconciliation.
 
 > **Video Walkthrough (EP1):** Watch [Kling 4.5 vs Seedance 2.5: Why a $1.10 AI Video Can Cost $2.20](https://youtu.be/dSJHotzgc0s) on YouTube.
-> Covers the timeout double-billing trap, free `GET /v1/video/tasks` recovery, and `usage.cost_usd` reconciliation.
+> Covers GET vs POST timeout handling, free `GET /v1/video/tasks` inspection, and root `usage.cost_usd` verification.
 
-## Why blind retries double your bill
+## GET poll timeouts vs POST submit timeouts (and shared-account ownership)
 
-- Video tasks **cannot be cancelled**. If a `POST /v1/video/generate` reaches the server, a task starts and reserves balance even if your client times out before reading the response.
-- **A new `POST` creates a new, separately billed task.** Retrying the same `POST` after a socket timeout can turn a 5-second clip into two billed 5-second clips.
-- **`failed` tasks are unbilled ($0), and 4xx validation/quota rejections at submit are unbilled — but a client-side timeout is NOT a failed task.** Completed tasks that fail *your own* quality check are also billed in full.
-- Official retry guidance says **never resubmit an accepted async job**; track it with polling `GET /v1/video/tasks/{task_id}` instead. Polling `GET` requests are free ($0), do not consume concurrency slots, and do not reserve balance.
+- Accepted video tasks **cannot be cancelled**. If a `POST /v1/video/generate` reaches the server and is accepted, a task starts and reserves balance even if your client times out before reading the response.
+- **GET poll timeout (you already have `task_id`):** safe to resume polling `GET /v1/video/tasks/{task_id}` at **$0** (0 POSTs, no concurrency slot used).
+- **POST submit timeout (no `task_id` returned):** do **not** blindly re-POST — a second accepted submission is a separately billed task. Inspect the free API task list (`GET /v1/video/tasks`, `--list-recent`) first.
+- **Shared / concurrent account caveat:** On a shared account, even a single new task can belong to another submitter. If you lost the ID, verify ownership before resuming rather than auto-assuming ownership or blindly resubmitting.
+- **Billing & terminal states:** For [Kling](https://hop-base.com/en/docs/media/kling) and [Seedance](https://hop-base.com/en/docs/media/seedance), count each task's final `usage.cost_usd` once — it already includes the rate multiplier (do not multiply again). Failed jobs can show `$0` when unbilled, and pending/in-progress jobs omit `usage.cost_usd` until settlement; track settled, failed, and pending tasks separately.
 
-### How this client prevents double billing
+### What the current client does (and its scope limit)
 
 1. **Single-POST guard per client instance:** `VideoClient.submit_once()` raises `SingleSubmitGuardError` on a second POST call. It never auto-retries `POST` on `400/401/402/403/404`, `429`, `5xx`, socket timeouts, or connection resets.
-2. **Bounded list-diff recovery on ambiguous submit outcomes:** before POST, the client snapshots `known_ids` from free `GET /v1/video/tasks`. After a timeout / connection error / 429 / 5xx, it diffs new tasks matching the model ID:
-   - Exactly **1** new candidate → adopts that `task_id` and continues polling (`recovered_without_resubmit: true`, POST count stays `1`).
-   - **0 or multiple** candidates (or baseline list unavailable) → raises `RecoveryError` with candidate IDs and tells you to run `--list-recent` and resume with `--resume-task-id`. **It never guesses and never re-POSTs.**
+2. **List-diff helper on ambiguous submit (single-writer scope only):** before POST, the client snapshots `known_ids` from free `GET /v1/video/tasks`. After a timeout / connection error / 429 / 5xx, current `recover_task_id_after_ambiguous_submit()` diffs new tasks matching the model ID:
+   - Exactly **1** new candidate → current code automatically adopts that `task_id` and continues polling (`recovered_without_resubmit: true`, POST count stays `1`). **Important limitation:** because `GET /v1/video/tasks` has no client-supplied idempotency key, this single-candidate auto-adopt is only safe for **single-writer / isolated accounts**. On a shared or concurrent account, even 1 new task can belong to another submitter — verify ownership via `--list-recent` and Console before running `--resume-task-id` instead of relying on automatic adoption.
+   - **0 or multiple** candidates (or baseline list unavailable) → raises `RecoveryError` with candidate IDs and tells you to run `--list-recent` and resume with `--resume-task-id`. **It never re-POSTs.**
 3. **Explicit resume mode:** `resume_task_id` (Python) or `--resume-task-id` (CLI) skips `POST` entirely (`post_calls == 0`).
 4. **Bounded polling:** `GET` retries happen only on `429` (respecting `Retry-After`) and `5xx`/transient network errors, capped by `--max-wait`, `--poll-interval`, and `--max-poll-errors`. `401/402/403/404` stop immediately. If the local deadline expires, you get the exact `--resume-task-id` command instead of a resubmission.
 5. **Pre-flight parameter guard (0 HTTP calls on invalid input):** silently ignored OpenAI-style fields, `duration=-1` (30-second balance pre-authorization), wrong types, and Flash `1080p`/`4k` are rejected locally before any request leaves your machine.
-6. **Reads the right money field:** actual USD deducted is read from **root-level `usage.cost_usd`**. `usage.cost` is CNY (`currency` is always `"CNY"`, fixed conversion `1 USD = 6.8 CNY`), and `task.usage.completion_tokens` is a token count, not dollars.
+6. **Reads the right money field:** final USD deducted is read from **root-level `usage.cost_usd`** (already includes your key-group multiplier — do not multiply again). `usage.cost` is CNY (`currency` is always `"CNY"`, fixed conversion `1 USD = 6.8 CNY`), and `task.usage.completion_tokens` is a token count, not dollars.
 
 ## Quickstart
 
-### Step 1 — Get an API key with a Seedance group
+### Step 1 — Pre-payment check & API key with a Seedance group
 
-Open the registration link below and create a key under **API Keys**:
+**Before You Pay — 4-Step Verification Path:**
+1. Open the registration link below (or the neutral clean link without referral code) → **Check Terms → Google / GitHub 1-click**.
+2. Open the console **Recharge** page before paying to verify live credited amount, payment-method fee, and minimum top-up threshold (a past Dec 23, 2026 preview showed $10 minimum top-up / ~$10.67 w/ card fee; live rates and fees vary; no free trial credit is promised).
+3. Create an API key under **API Keys**, attach the matching Seedance group, and run `$0 GET /v1/models` (`--check-models`).
+4. After your first real run, verify your settled `usage.cost_usd` inside your account (final USD, multiplier already included) and Console → Usage CSV.
 
 - **Sign up / register to get an API key:** <https://api.hop-base.com/login?tab=register&inv=d8cb8ays&utm_source=github&utm_medium=readme&utm_campaign=seedance25_safe_poll>  
   Check Terms → Google / GitHub 1-click  
-  (This is an **independent partner referral link, no extra cost** to you. The author is an independent partner, not a HopBase employee, and receives a referral commission when you sign up through it.)
-- **Clean link without referral code (same console, same prices):** <https://api.hop-base.com/login>
+  (Disclosure: I may earn a commission on eligible purchases through this partner link, at no extra cost to you — your pricing does not change; the author is an independent partner, not a HopBase employee, and no commission is earned merely from signup.)
+- **Backup registration link (if UTM params are stripped, keeps `tab=register&inv=d8cb8ays`):** <https://api.hop-base.com/login?tab=register&inv=d8cb8ays>
+- **Clean link without referral code (same console, same prices):** <https://api.hop-base.com/login> · **Official pricing:** <https://hop-base.com/pricing>
 
 Attach the group that matches your model IDs (one key can include multiple groups):
 

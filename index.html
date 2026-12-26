@@ -44,54 +44,70 @@
     code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0.9em; background: rgba(148,163,184,0.12); padding: 2px 5px; border-radius: 4px; }
     pre { background: #0b111e; border: 1px solid var(--border); border-radius: 10px; padding: 14px; overflow-x: auto; }
     pre code { background: none; padding: 0; }
-    .panel { background: var(--panel); border: 1px solid var(--border); border-radius: 12px; padding: 16px 18px; margin: 14px 0; }
+    .panel { background: var(--panel); border: 1px solid var(--border); border-radius: 12px; padding: 16px 18px; margin: 14px 0; overflow-wrap: anywhere; }
     .warn { border-color: rgba(251,191,36,0.45); }
     .badge { display: inline-block; font-size: 0.78rem; color: var(--green); border: 1px solid rgba(52,211,153,0.4); border-radius: 999px; padding: 2px 10px; }
     .btn { display: inline-block; background: var(--accent); color: #06101d; font-weight: 700; padding: 11px 18px; border-radius: 8px; text-decoration: none; margin: 6px 8px 6px 0; }
     .btn.secondary { background: transparent; color: var(--accent); border: 1px solid var(--accent); }
     table { width: 100%; border-collapse: collapse; font-size: 0.92rem; display: block; overflow-x: auto; }
     th, td { border-bottom: 1px solid var(--border); text-align: left; padding: 8px 10px; white-space: nowrap; }
-    .muted { color: var(--muted); font-size: 0.9rem; }
+    .muted { color: var(--muted); font-size: 0.9rem; overflow-wrap: anywhere; }
+    @media (max-width: 640px) {
+      main, header, footer { padding: 16px 14px; }
+      h1 { font-size: 1.45rem; }
+      .btn { display: block; text-align: center; margin: 8px 0; }
+    }
   </style>
 </head>
 <body>
   <header>
     <span class="badge">MIT · Zero Dependencies · Python 3.8+ · Offline Mock Tested</span>
     <h1>Seedance 2.5 API Safe Polling Client: Stop Double Billing on Timeout</h1>
-    <p>A dependency-free Python 3.8+ client and CLI for <strong>Seedance 2.5</strong> and <strong>Seedance 2.5 Flash</strong> video generation on HopBase that refuses to blind-resubmit <code>POST /v1/video/generate</code> after socket timeouts, HTTP 429, or 5xx responses. It recovers task IDs through the free task list and resumes polling an existing task with <strong>zero POST requests</strong>.</p>
+    <p>A dependency-free Python 3.8+ client and CLI for <strong>Seedance 2.5</strong> and <strong>Seedance 2.5 Flash</strong> video generation on HopBase that enforces a single-POST guard on <code>POST /v1/video/generate</code>, helps inspect the free task list after ambiguous submits, and resumes polling an existing <code>task_id</code> with <strong>zero POST requests</strong>.</p>
     <div class="panel warn">
       <strong>Availability honesty (verified 2026-12-25):</strong> HopBase currently lists <strong>Seedance 2.0, Seedance 2.5, and Seedance 2.5 Flash</strong> — <strong>no Seedance 2.6 and no Google Veo</strong> (0 model IDs in the live pricing feed). Always confirm reachability on your own key group with <code>GET /v1/models</code> ($0 preflight).
     </div>
     <div class="panel">
       <strong>Video Walkthrough (EP1):</strong> Watch <a href="https://youtu.be/dSJHotzgc0s" target="_blank" rel="noopener">Kling 4.5 vs Seedance 2.5: Why a $1.10 AI Video Can Cost $2.20 ↗</a> on YouTube.<br>
-      <span class="muted">Covers the timeout double-billing trap, free <code>GET /v1/video/tasks</code> recovery, and root <code>usage.cost_usd</code> reconciliation.</span>
+      <span class="muted">Covers GET vs POST timeout handling, free <code>GET /v1/video/tasks</code> inspection, and root <code>usage.cost_usd</code> verification.</span>
     </div>
     <p>
       <a class="btn" href="https://api.hop-base.com/login?tab=register&inv=d8cb8ays&amp;utm_source=github_pages&amp;utm_medium=tool&amp;utm_campaign=seedance25_safe_poll" target="_blank" rel="sponsored noopener">Get a Seedance 2.5 API key on HopBase ↗</a>
       <a class="btn secondary" href="https://github.com/detongz/seedance-2-5-safe-polling" target="_blank" rel="noopener">View Source &amp; Tests on GitHub</a>
     </p>
-    <p class="muted">Check Terms → Google / GitHub 1-click · Partner referral link (independent partner, no extra cost to you; author receives a referral commission on signup).</p>
+    <p class="muted">Check Terms → Google / GitHub 1-click · Backup link (if UTM params are stripped, keeps <code>tab=register&amp;inv=d8cb8ays</code>): <a href="https://api.hop-base.com/login?tab=register&inv=d8cb8ays" target="_blank" rel="sponsored noopener">api.hop-base.com/login?tab=register&amp;inv=d8cb8ays</a> · Neutral option: <a href="#clean-link-disclosure">clean link without referral code</a> / <a href="https://hop-base.com/pricing" target="_blank" rel="noopener">official pricing</a>.<br>
+    Disclosure: I may earn a commission on eligible purchases through this partner link, at no extra cost to you (your pricing does not change; no commission is earned merely from signup). No free trial credit is promised.</p>
+    <div class="panel" id="pre-payment-path">
+      <strong>Before You Pay — 4-Step Verification Path:</strong>
+      <ol style="margin:6px 0 0;padding-left:20px;">
+        <li><strong>Register:</strong> open the link above (or the neutral clean link below) → <strong>Check Terms → Google / GitHub 1-click</strong>.</li>
+        <li><strong>Check Recharge before paying:</strong> open the console <strong>Recharge</strong> page to inspect live credited amount, payment-method fee, and minimum top-up threshold before funding (a past Dec 23, 2026 preview showed $10 min top-up / ~$10.67 w/ card fee; live rates and fees vary by account and method).</li>
+        <li><strong>Verify at $0:</strong> create a key with <code>Seedance overseas</code> or <code>Seedance China (Doubao)</code> and run <code>--check-models</code> (<code>$0 GET /v1/models</code>).</li>
+        <li><strong>Check first settlement in-account:</strong> after your first real run, verify terminal <code>usage.cost_usd</code> (already includes your group multiplier — do not multiply again) and Console → Usage CSV.</li>
+      </ol>
+    </div>
   </header>
 
   <main>
     <section>
-      <h2>Why Blind Retries Double Your Bill</h2>
+      <h2>GET Poll Timeouts vs POST Submit Timeouts (and Shared-Account Ownership)</h2>
       <ul>
-        <li><strong>Accepted video tasks cannot be cancelled.</strong> If <code>POST /v1/video/generate</code> reaches the server, a task starts and reserves balance even if your client times out before reading the response.</li>
-        <li><strong>A new POST creates a new, separately billed task.</strong> Retrying the same POST after a socket timeout can turn one 5-second clip into two billed clips.</li>
-        <li><strong>Client timeout ≠ failed task.</strong> Tasks that genuinely reach <code>failed</code> status are unbilled ($0), and pre-generation 4xx validation/quota rejections are unbilled — but a timeout leaves the server-side task running.</li>
-        <li><strong>Polling GET is free ($0).</strong> <code>GET /v1/video/tasks/{task_id}</code> and <code>GET /v1/video/tasks</code> cost $0 and consume no generation concurrency slot.</li>
+        <li><strong>Accepted video tasks cannot be cancelled.</strong> If <code>POST /v1/video/generate</code> reaches the server and is accepted, a task starts and reserves balance even if your client times out before reading the response.</li>
+        <li><strong>GET poll timeout (you already have <code>task_id</code>):</strong> safe to resume polling <code>GET /v1/video/tasks/{task_id}</code> at <strong>$0</strong> (0 POSTs, no generation concurrency slot used).</li>
+        <li><strong>POST submit timeout (no <code>task_id</code> returned):</strong> do not blindly re-POST — a second accepted submission is a separately billed task. Inspect the free API task list <code>GET /v1/video/tasks</code> (<code>--list-recent</code>) first.</li>
+        <li><strong>Shared / concurrent account caveat:</strong> On a shared account, even a single new task can belong to another submitter. If you lost the ID, verify ownership before resuming (do not auto-assume ownership or blindly resubmit).</li>
+        <li><strong>Billing &amp; terminal states:</strong> For <a href="https://hop-base.com/en/docs/media/kling" target="_blank" rel="noopener">Kling</a> and <a href="https://hop-base.com/en/docs/media/seedance" target="_blank" rel="noopener">Seedance</a>, count each task's final <code>usage.cost_usd</code> once — it already includes the rate multiplier (do not multiply again). Failed jobs can show <code>$0</code>, and pending/in-progress jobs omit <code>usage.cost_usd</code> until settlement; track settled, failed, and pending jobs separately.</li>
       </ul>
     </section>
 
     <section>
-      <h2>How This Client Prevents Double Billing</h2>
+      <h2>What the Current Client Does (and Its Scope Limit)</h2>
       <ol>
         <li><strong>Single-POST guard per client instance:</strong> a second <code>submit_once()</code> raises <code>SingleSubmitGuardError</code>. No auto-retry on 4xx, 429, 5xx, timeouts, or connection resets.</li>
-        <li><strong>Bounded list-diff recovery:</strong> snapshots known task IDs before POST; after an ambiguous outcome, adopts the task only when exactly 1 matching new candidate appears (POST count stays 1). With 0 or multiple candidates it raises <code>RecoveryError</code> and never guesses.</li>
+        <li><strong>List-diff helper (single-writer scope only):</strong> current <code>recover_task_id_after_ambiguous_submit()</code> snapshots known task IDs before POST and auto-adopts when exactly 1 new candidate appears (raising <code>RecoveryError</code> on 0 or multiple). <strong>Honest limitation:</strong> because the API list has no client-supplied idempotency key, a single new task on a <em>shared or concurrent account</em> does <strong>not</strong> prove ownership — verify ownership via <code>--list-recent</code> and Console before running <code>--resume-task-id</code> instead of relying on automatic adoption.</li>
         <li><strong>Explicit resume with 0 POSTs:</strong> <code>--resume-task-id</code> (or <code>resume_task_id</code> in Python) skips submission entirely and polls until <code>completed</code> or <code>failed</code>.</li>
         <li><strong>Pre-flight parameter guard (0 HTTP calls on invalid input):</strong> blocks silently ignored <code>size</code>/<code>seconds</code>/<code>aspect_ratio</code>, auto-duration <code>duration: -1</code> (30s balance reservation on 2.5), string numbers/booleans, and Flash <code>1080p</code>/<code>4k</code> locally.</li>
-        <li><strong>Correct billing field &amp; envelopes:</strong> reads actual USD from root-level <code>usage.cost_usd</code> (never CNY <code>usage.cost</code>), handles both Seedance HTTP 200 nested <code>task.id</code> and Kling-style HTTP 202 top-level <code>id</code> envelopes (tested with <code>kling-v4-5-preview</code>).</li>
+        <li><strong>Correct billing field &amp; envelopes:</strong> reads final USD from root-level <code>usage.cost_usd</code> (already includes your group multiplier; never CNY <code>usage.cost</code>), handles both Seedance HTTP 200 nested <code>task.id</code> and Kling-style HTTP 202 top-level <code>id</code> envelopes (tested with <code>kling-v4-5-preview</code>).</li>
       </ol>
     </section>
 
@@ -140,13 +156,14 @@ python3 -m unittest discover -s tests</code></pre>
       <p class="muted">Clone source: <code>git clone https://github.com/detongz/seedance-2-5-safe-polling.git</code> · Full parameter traps and envelope reference: <a href="https://github.com/detongz/seedance-2-5-safe-polling#readme" target="_blank" rel="noopener">README.md</a> · Machine-readable summary: <a href="llms.txt">llms.txt</a>.</p>
     </section>
 
-    <section class="panel">
+    <section class="panel" id="clean-link-disclosure">
       <h2 style="margin-top:0;">Get Access &amp; Disclosure</h2>
       <p>Attach the <code>Seedance overseas</code> or <code>Seedance China (Doubao)</code> group to your API key in the console for the model ID prefix you call.</p>
       <p><a class="btn" href="https://api.hop-base.com/login?tab=register&inv=d8cb8ays&amp;utm_source=github_pages&amp;utm_medium=tool&amp;utm_campaign=seedance25_safe_poll" target="_blank" rel="sponsored noopener">Open HopBase Registration (Seedance 2.5 listed now) ↗</a></p>
-      <p>Check Terms → Google / GitHub 1-click. This is an <strong>independent partner referral link, at no extra cost</strong> to you. The author is an independent partner, not a HopBase employee, and receives a referral commission when you sign up through it.</p>
-      <p>Note on costs: <code>GET /api/v1/models/pricing</code>, <code>GET /v1/models</code>, <code>GET /v1/usage</code>, and task polling <code>GET</code> are $0 and do not require a positive balance. Generating videos requires prepaid USD balance (minimum top-up $10, around $10.67 w/ card fee in a Dec 23, 2026 card preview; payment-method fee is shown separately on the top-up page before you pay). No free trial credit or free generation key is promised here.</p>
-      <p>Same console without referral parameters: <a href="https://api.hop-base.com/login" rel="noopener">Clean link without referral code</a> · Official pricing page: <a href="https://hop-base.com/pricing" target="_blank" rel="noopener">hop-base.com/pricing</a> · Official Seedance guide: <a href="https://hop-base.com/en/docs/media/seedance" target="_blank" rel="noopener">Seedance integration docs</a>.</p>
+      <p>Check Terms → Google / GitHub 1-click. Backup link (if UTM params are stripped, keeps <code>tab=register&amp;inv=d8cb8ays</code>): <a href="https://api.hop-base.com/login?tab=register&inv=d8cb8ays" target="_blank" rel="sponsored noopener">https://api.hop-base.com/login?tab=register&amp;inv=d8cb8ays</a>.<br>
+      I may earn a commission on eligible purchases through this partner link, at no extra cost to you (your pricing does not change; the author is an independent partner, not a HopBase employee, and no commission is earned merely from signup).</p>
+      <p>Note on costs: <code>GET /api/v1/models/pricing</code>, <code>GET /v1/models</code>, <code>GET /v1/usage</code>, and task polling <code>GET</code> are $0 and do not require a positive balance. Generating videos requires prepaid USD balance — check the console <strong>Recharge</strong> page before paying for live credited amount, payment-method fee, and minimum threshold (a past Dec 23, 2026 card checkout preview showed $10 min top-up / ~$10.67 w/ card fee; live rates and fees vary). No free trial credit or free generation key is promised here.</p>
+      <p>Same console without referral parameters: <a href="https://api.hop-base.com/login" rel="noopener">Clean link without referral code</a> · Official pricing page: <a href="https://hop-base.com/pricing" target="_blank" rel="noopener">hop-base.com/pricing</a> · Official docs: <a href="https://hop-base.com/en/docs/media/seedance" target="_blank" rel="noopener">Seedance</a> · <a href="https://hop-base.com/en/docs/media/kling" target="_blank" rel="noopener">Kling</a>.</p>
     </section>
   </main>
 

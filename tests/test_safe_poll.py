@@ -503,7 +503,8 @@ class ReadmeCtaTests(unittest.TestCase):
         self.assertIn("Check Terms → Google / GitHub 1-click", readme)
         self.assertEqual(readme.count("hop-base.com/" + "?inv="), 0)
         self.assertEqual(readme.count("//" + "login"), 0)
-        self.assertNotIn("re" + "charge", readme.lower())
+        self.assertNotIn("/plugins/payment", readme.lower())
+        self.assertNotIn("payment-epay", readme.lower())
 
 
 class SeoGeoFilesTests(unittest.TestCase):
@@ -568,7 +569,8 @@ class SeoGeoFilesTests(unittest.TestCase):
 
         html_text = open(os.path.join(REPO_ROOT, "index.html"), encoding="utf-8").read()
         self.assertNotIn("//" + "login", html_text)
-        self.assertNotIn("re" + "charge", html_text.lower())
+        self.assertNotIn("/plugins/payment", html_text.lower())
+        self.assertNotIn("payment-epay", html_text.lower())
         head = html_text.split("<head>", 1)[1].split("</head>", 1)[0]
         self.assertIn('<link rel="canonical" href="' + site + '">', head)
         for pat in (
@@ -606,6 +608,7 @@ class SeoGeoFilesTests(unittest.TestCase):
         self.assertEqual(checker.h1, 1)
         self.assertEqual(checker.hrefs.count("https://api.hop-base.com/login"), 1)
         for href in checker.hrefs:
+            self.assertNotIn("re" + "charge", href.lower())
             if href.startswith("https://api.hop-base.com/login?") or "inv=" in href:
                 qs = parse_qs(urlsplit(href).query)
                 self.assertEqual(qs.get("tab"), ["register"])
