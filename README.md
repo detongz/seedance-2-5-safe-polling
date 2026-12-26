@@ -32,14 +32,20 @@ It checks a timeout, HTTP 429, HTTP 503 and a 2xx response with no ID. In each c
 
 ### How recovery works
 
-1. **Single-POST guard per client instance:** `VideoClient.submit_once()` raises `SingleSubmitGuardError` on a second POST call. It never auto-retries `POST` on `400/401/402/403/404`, `429`, `5xx`, socket timeouts, or connection resets.
-2. **Changed default for lost IDs.** The CLI stops with exit code 1 and the library raises `RecoveryError`. Neither polls a guessed task. A new CLI invocation with a prompt can submit a new paid job.
+1. **Single-POST guard + persistent pre-POST pending marker (fail-closed):**
+   - `VideoClient.submit_once()` raises `SingleSubmitGuardError` on a second POST call in-process and never auto-retries `POST` on `400/401/402/403/404`, `429`, `5xx`, socket timeouts, or connection resets.
+   - Before sending `POST /v1/video/generate`, the client acquires an exclusive non-blocking advisory lock on `<state_file>.lock` (preventing concurrent processes from racing on the same state file) and atomically writes a `pending_submit` record to `--state-file` while **preserving existing task data** and storing **no API keys, prompts, or URLs**.
+   - If the state file is locked, unreadable, corrupt, empty-path, unwritable, or already contains `pending_submit`, the client fails closed (exit code `3`, **0 POSTs**). A restarted process using the same `--state-file` after a lost submit response cannot send another paid POST until you verify and explicitly clear the marker.
+   - **State-file scope limit:** This guard protects one local `--state-file` path on one host/filesystem. It does not coordinate across different `--state-file` paths, multiple hosts, or other teammates sharing the same API key, and it does not relax the single-writer assumption.
+2. **Changed default for lost IDs & explicit recovery path:**
+   - The CLI stops with exit code `1` and the library raises `RecoveryError`, leaving `pending_submit` recorded in `--state-file`. Neither polls a guessed task.
+   - Verify first with `--list-recent` (`$0 GET`) and console/request logs. If you confirm the created task ID, poll it with `--resume-task-id <VERIFIED_ID>` (**0 POSTs**). Once you have verified the pending submission in console/logs (whether created or not), run standalone `--clear-pending-submit --state-file <PATH>` (**0 HTTP calls**, preserves prior task data) before starting a new paid submission with that state file.
    - **Only for an isolated account** where your process is the sole submitter, you can opt into `--single-writer-recovery` on the original submission. Never repeat a submission just to add this flag. The client compares the task list before and after a transport error, 429 or 5xx. It can infer one new ID from a matching model and recent timestamp (`recovered_without_resubmit: true`). This is a heuristic.
    - No match, multiple matches, missing metadata or an unavailable baseline stop automatic selection. A 2xx response without an ID always requires manual confirmation.
-3. **Explicit resume mode:** `resume_task_id` (Python) or `--resume-task-id` (CLI) skips `POST` entirely (`post_calls == 0`).
+3. **Read-only & explicit resume modes (guaranteed 0 POSTs):** `--dry-run`, `--check-models`, `--list-recent`, `--clear-pending-submit`, and `--resume-task-id` (`resume_task_id` in Python) never submit a `POST` (`post_calls == 0`). When resuming, if the API response omits `model`, the output keeps `"model": "unknown"` rather than guessing a default.
 4. **Bounded polling:** `GET` retries happen only on `429` (respecting `Retry-After`) and `5xx`/transient network errors, capped by `--max-wait`, `--poll-interval`, and `--max-poll-errors`. `401/402/403/404` stop immediately. If the local deadline expires, you get the exact `--resume-task-id` command instead of a resubmission.
 5. **Pre-flight parameter guard (0 HTTP calls on invalid input):** silently ignored OpenAI-style fields, `duration=-1` (30-second balance pre-authorization), wrong types, and Flash `1080p`/`4k` are rejected locally before any request leaves your machine.
-6. **Reads the right money field:** final USD deducted is read from **root-level `usage.cost_usd`** (already includes your key-group multiplier — do not multiply again). `usage.cost` is CNY (`currency` is always `"CNY"`, fixed conversion `1 USD = 6.8 CNY`), and `task.usage.completion_tokens` is a token count, not dollars.
+6. **Reads the right money field & flags missing settlement:** final USD deducted is read from **root-level `usage.cost_usd`** (already includes your key-group multiplier — do not multiply again). If final `usage.cost_usd` is absent, output reports `"cost_usd": null` and `"cost_status": "pending_verification"` (never treated as `$0`). `usage.cost` is CNY (`currency` is always `"CNY"`, fixed conversion `1 USD = 6.8 CNY`), and `task.usage.completion_tokens` is a token count, not dollars.
 
 ## Quickstart
 
@@ -106,21 +112,26 @@ python3 seedance_safe_poll.py \
 What happens:
 - Validates parameters locally (0 HTTP calls on bad input).
 - Fetches public list prices and verifies that your key lists the model in `GET /v1/models`. Only `--single-writer-recovery` takes a task list snapshot before submission.
-- Sends **one** `POST /v1/video/generate`. When the API returns the ID, the CLI saves it to `seedance_last_task.json`, prints the resume command to stderr and polls every `--poll-interval` seconds (default `5`).
-- Prints a JSON object to stdout on completion, including `task_id`, `completion_tokens`, `cost_usd` (from root `usage.cost_usd`), `outputs`, `post_calls_in_process`, and `recovered_without_resubmit`. Progress logs go to stderr so stdout pipes cleanly into `jq` or Python. Exit code `0` = completed, `2` = task `failed` (unbilled, not resubmitted) or pre-flight input error, `1` = stopped on API/transport/recovery error (never auto-resubmitted).
+- Sends **one** `POST /v1/video/generate` after locking `<state_file>.lock` and durably writing `pending_submit` to `--state-file` (preserving any prior task data; no keys, prompts, or URLs stored). When the API returns the ID, the CLI saves `task_id` (clearing `pending_submit`), prints the resume command to stderr and polls every `--poll-interval` seconds (default `5`). Definitive submit rejections (`400/401/402/403/404/405/413/422`) restore the prior state; ambiguous outcomes keep `pending_submit` on disk so restarting on the same `--state-file` exits `3` with 0 POSTs.
+- Prints a JSON object to stdout on completion, including `task_id`, `model` (`"unknown"` on resume if omitted by the API), `completion_tokens`, `cost_usd` (from root `usage.cost_usd`), `cost_status` (`"settled"` or `"pending_verification"`), `outputs`, `post_calls_in_process`, and `recovered_without_resubmit`. Progress logs go to stderr so stdout pipes cleanly into `jq` or Python. Exit code `0` = completed, `2` = task `failed` (check `cost_status` / `cost_usd`; never resubmitted) or pre-flight input error, `1` = stopped on API/transport/recovery error (never auto-resubmitted), `3` = blocked by single-POST / state-file guard (0 POSTs).
 
-### Step 5 — Resume after Ctrl+C, client timeout, or terminal close (0 POSTs)
+### Step 5 — Resume or recover after Ctrl+C, client timeout, or terminal close (0 POSTs)
 
-If a submission loses its ID, an existing `seedance_last_task.json` can still contain a previous job. Verify the ID against the console and your logs. Use a separate `--state-file` path for each job. The CLI never resumes a file automatically.
+If a submission loses its ID, `seedance_last_task.json` keeps any older `task_id` intact alongside a `pending_submit` record that blocks accidental repeat POSTs on restart for that local state file. Verify the ID against the console and your logs before resuming or clearing. Use a separate `--state-file` path for each independent job.
 
 ```bash
+# 1. Inspect recent API tasks ($0 GET, 0 POSTs):
+python3 seedance_safe_poll.py --list-recent
+
+# 2. After confirming the original task ID in logs/console, resume polling (0 POSTs):
 python3 seedance_safe_poll.py --resume-task-id vt_YOUR_TASK_ID --poll-interval 5
 
-# If you lost the task ID entirely after a network drop, list recent API tasks ($0 GET):
-python3 seedance_safe_poll.py --list-recent
+# 3. Only after confirming in console/logs whether the pending submit created a task,
+#    clear the pending guard on that local state file (standalone, 0 HTTP calls, keeps prior task_id):
+python3 seedance_safe_poll.py --clear-pending-submit --state-file seedance_last_task.json
 ```
 
-`--resume-task-id` never submits a `POST`. It polls `GET /v1/video/tasks/{task_id}` until `completed` or `failed` and prints the root `usage.cost_usd`. Download completed videos promptly: signed `outputs` URLs expire **24 hours after completion** and are not extended by re-polling (expired links return `410`).
+`--resume-task-id` never submits a `POST` and never silently clears `pending_submit`. It polls `GET /v1/video/tasks/{task_id}` until `completed` or `failed`, reports `"model": "unknown"` if the response omits `model`, and marks missing final `usage.cost_usd` as `pending_verification`. Download completed videos promptly: signed `outputs` URLs expire **24 hours after completion** and are not extended by re-polling (expired links return `410`).
 
 ### CLI flags at a glance
 
@@ -134,7 +145,9 @@ python3 seedance_safe_poll.py --list-recent
 | `--generate-audio` | off (`false` sent explicitly) | Pass flag to send `generate_audio: true` (2.5 API default is `true` if omitted) |
 | `--allow-auto-duration` | off | Explicitly allow `duration: -1` (30s balance reservation on 2.5) |
 | `--resume-task-id` | none | Poll existing task ID with **0 POSTs** |
-| `--list-recent` | off | Show recent task IDs, models, creation times (Unix seconds if known), statuses and USD amounts. Missing values stay null. |
+| `--list-recent` | off | Show recent task IDs, models (`"unknown"` if absent), creation times (Unix seconds if known), statuses, `cost_usd`, and `cost_status` (`pending_verification` when absent). 0 POSTs. |
+| `--clear-pending-submit` | off | Standalone action (0 HTTP calls, no key needed): clears `pending_submit` in `--state-file` after manual console/log verification while preserving prior task data. Refused if combined with submission flags. |
+| `--state-file` | `seedance_last_task.json` | Local state file path (single-host/path scope): locks `<state_file>.lock` and persists `pending_submit` before POST (no keys, prompts, or URLs stored). |
 | `--single-writer-recovery` | off | Allow inference only on the original submission from an exclusive account. Keep off for shared accounts. |
 | `--dry-run` | off | Validate payload and print price estimate offline (0 HTTP calls, no key needed) |
 | `--check-models` | off | Call **$0 `GET /v1/models`** and exit (0 POSTs) |

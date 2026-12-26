@@ -106,14 +106,14 @@
       <p>From the repository root, run this mock test without a key or network access.</p>
       <pre><code>python3 -m unittest discover -s tests -k shared_account_single_match -v</code></pre>
       <p>Each case simulates one submission. After a timeout, 429, 503 or 2xx with no ID, the default client never polls the other task or saves its ID.</p>
-      <p><strong>Restarting after a timeout?</strong> A previous job’s ID can still be in <code>seedance_last_task.json</code>. Verify it against your logs and the console. Use a separate <code>--state-file</code> for each job.</p>
+      <p><strong>Restarting after a timeout?</strong> Before each POST, the client locks <code>&lt;state_file&gt;.lock</code> and writes a <code>pending_submit</code> marker into <code>--state-file</code> (preserving any older <code>task_id</code> and storing no keys, prompts, or URLs). Restarting on the same local state file exits with code <code>3</code> and <strong>0 POSTs</strong> until you verify via <code>--list-recent</code>/console and run standalone <code>--clear-pending-submit --state-file &lt;PATH&gt;</code>. Scope: protects one local state-file path on one host only; it does not coordinate across hosts, different state files, or shared-account teammates.</p>
       <h2>How recovery works</h2>
       <ol>
-        <li><strong>Single-POST guard per client instance:</strong> a second <code>submit_once()</code> raises <code>SingleSubmitGuardError</code>. No auto-retry on 4xx, 429, 5xx, timeouts, or connection resets.</li>
-        <li><strong>Changed default for lost IDs.</strong> The CLI stops with exit code 1. The library raises <code>RecoveryError</code>. On an isolated account with just one submitter, <code>--single-writer-recovery</code> on the original submission opts into task-list matching after transport errors, 429 or 5xx. One new model and time match is only a guess. Keep the flag off on shared accounts. Never rerun a paid submission to add it.</li>
-        <li><strong>Explicit resume with 0 POSTs:</strong> <code>--resume-task-id</code> (or <code>resume_task_id</code> in Python) skips submission entirely and polls until <code>completed</code> or <code>failed</code>.</li>
+        <li><strong>Single-POST guard + persistent pre-POST pending marker (fail-closed):</strong> a second <code>submit_once()</code> raises <code>SingleSubmitGuardError</code>, and a non-blocking exclusive lock on <code>&lt;state_file&gt;.lock</code> prevents concurrent processes from racing on the same state file. Unreadable, corrupt, locked, or pending state files block POST with exit code <code>3</code> (0 POSTs).</li>
+        <li><strong>Changed default for lost IDs &amp; explicit recovery:</strong> the CLI stops with exit code <code>1</code> (library raises <code>RecoveryError</code>) and keeps <code>pending_submit</code> on disk. Inspect <code>--list-recent</code> and console logs, poll a verified ID with <code>--resume-task-id &lt;ID&gt;</code> (0 POSTs), and run standalone <code>--clear-pending-submit --state-file &lt;PATH&gt;</code> (0 HTTP calls) once resolved. On an isolated account with just one submitter, <code>--single-writer-recovery</code> on the original submission opts into task-list matching; keep it off on shared accounts.</li>
+        <li><strong>Read-only &amp; explicit resume with 0 POSTs:</strong> <code>--dry-run</code>, <code>--check-models</code>, <code>--list-recent</code>, <code>--clear-pending-submit</code>, and <code>--resume-task-id</code> never submit a POST. Resumed tasks omitting <code>model</code> report <code>"unknown"</code> instead of guessing a default.</li>
         <li><strong>Pre-flight parameter guard (0 HTTP calls on invalid input):</strong> blocks silently ignored <code>size</code>/<code>seconds</code>/<code>aspect_ratio</code>, auto-duration <code>duration: -1</code> (30s balance reservation on 2.5), string numbers/booleans, and Flash <code>1080p</code>/<code>4k</code> locally.</li>
-        <li><strong>Correct billing field &amp; envelopes:</strong> reads final USD from root-level <code>usage.cost_usd</code> (already includes your group multiplier; never CNY <code>usage.cost</code>), handles both Seedance HTTP 200 nested <code>task.id</code> and Kling-style HTTP 202 top-level <code>id</code> envelopes (tested with <code>kling-v4-5-preview</code>).</li>
+        <li><strong>Correct billing field &amp; envelopes:</strong> reads final USD from root-level <code>usage.cost_usd</code> (already includes your group multiplier; never CNY <code>usage.cost</code>) and flags missing final <code>usage.cost_usd</code> as <code>cost_status: "pending_verification"</code> (never treated as <code>$0</code>). Handles both Seedance HTTP 200 nested <code>task.id</code> and Kling-style HTTP 202 top-level <code>id</code> envelopes (tested with <code>kling-v4-5-preview</code>).</li>
       </ol>
     </section>
 
@@ -156,6 +156,9 @@ python3 seedance_safe_poll.py \
 
 # 4. Resume only after verifying this is your original task ID (0 POSTs)
 python3 seedance_safe_poll.py --resume-task-id vt_YOUR_TASK_ID --poll-interval 5
+
+# 5. After verifying an ambiguous submit in --list-recent &amp; console, clear the local state-file lock (0 HTTP calls)
+python3 seedance_safe_poll.py --clear-pending-submit --state-file seedance_last_task.json
 
 # Run the offline unit test suite (stdlib unittest, mock HTTP, 0 network)
 python3 -m unittest discover -s tests</code></pre>

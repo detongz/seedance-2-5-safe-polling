@@ -5,6 +5,7 @@ import io
 import json
 import os
 import socket
+import subprocess
 import sys
 import tempfile
 import time
@@ -241,24 +242,43 @@ class SafePollClientTests(unittest.TestCase):
     def test_shared_account_single_match_is_not_ownership(self):
         # Our POST never reached the server. A different worker created the only new task.
         other = {"id": "vt_other", "model": SEEDANCE_MODEL, "created": time.time()}
-        for failure in (socket.timeout("timeout"), (503, {"error": {"message": "busy"}}),
-                        (429, {"error": {"message": "limit"}}), (200, {"task": {}})):
+        failures = (
+            socket.timeout("timeout"),
+            (503, {"error": {"message": "busy"}}),
+            (429, {"error": {"message": "limit"}}),
+            (200, {"task": {}}),
+        )
+        for idx, failure in enumerate(failures):
+            sf = os.path.join(self.tmpdir, "shared_{}.json".format(idx))
             with self.subTest(failure=str(failure)):
                 op = ScriptedOpener(base_routes(
                     {}, failure, {"vt_other": [(200, {"id": "vt_other", "status": "completed",
                                                        "usage": {"cost_usd": 1.50}})]},
                     list_after=[other], list_before=[]))
                 code, out, err = run_main([
-                    "--model", SEEDANCE_MODEL, "--prompt", "test", "--state-file", self.state_file
+                    "--model", SEEDANCE_MODEL, "--prompt", "test", "--state-file", sf
                 ], op)
                 self.assertEqual(op.count("POST", "/v1/video/generate"), 1)
                 self.assertEqual(op.count("GET", "/v1/video/tasks/vt_other"), 0)
                 self.assertEqual(op.count("GET", "/v1/video/tasks"), 0)
-                self.assertFalse(os.path.exists(self.state_file))
+                self.assertTrue(os.path.exists(sf))
+                with open(sf, encoding="utf-8") as f:
+                    saved = json.load(f)
+                self.assertNotIn("task_id", saved)
+                self.assertEqual(saved["pending_submit"]["status"], "pending_verification")
                 self.assertEqual((code, out), (1, ""))
                 self.assertIn("--list-recent", err)
                 self.assertIn("--resume-task-id", err)
+                self.assertIn("--clear-pending-submit", err)
                 self.assertNotIn("vt_other", err)
+                # Restarting on the same state file must block a second paid POST.
+                op2 = ScriptedOpener(lambda *a: self.fail("must not send HTTP when pending_submit blocks restart"))
+                code2, out2, err2 = run_main([
+                    "--model", SEEDANCE_MODEL, "--prompt", "test", "--state-file", sf
+                ], op2)
+                self.assertEqual((code2, out2), (3, ""))
+                self.assertEqual(len(op2.calls), 0)
+                self.assertIn("--clear-pending-submit", err2)
 
     def test_blank_response_id_cannot_replace_or_resume_a_previous_job(self):
         ssp.save_state(self.state_file, "vt_old", SEEDANCE_MODEL)
@@ -271,7 +291,265 @@ class SafePollClientTests(unittest.TestCase):
         self.assertEqual(op.count("GET", "/v1/video/tasks/vt_old"), 0)
         self.assertIn("older job", err)
         with open(self.state_file, encoding="utf-8") as saved:
-            self.assertEqual(json.load(saved)["task_id"], "vt_old")
+            data = json.load(saved)
+        self.assertEqual(data["task_id"], "vt_old")
+        self.assertEqual(data["pending_submit"]["outcome"], "missing_task_id")
+
+    def test_old_task_residue_lost_id_then_restart_blocks_second_post(self):
+        # Pre-seed state file with an older task plus extra user metadata.
+        with open(self.state_file, "w", encoding="utf-8") as f:
+            json.dump({"task_id": "vt_old", "model": SEEDANCE_MODEL, "saved_at_unix": 1700000000, "note_tag": "keep"}, f)
+
+        # Process 1: POST times out and loses the response ID.
+        op1 = ScriptedOpener(base_routes({}, socket.timeout("read timed out"), {}))
+        c1, out1, err1 = run_main([
+            "--model", SEEDANCE_MODEL, "--prompt", "harbor shot", "--state-file", self.state_file
+        ], op1)
+        self.assertEqual((c1, out1), (1, ""))
+        self.assertEqual(op1.count("POST", "/v1/video/generate"), 1)
+        with open(self.state_file, encoding="utf-8") as f:
+            st = json.load(f)
+        self.assertEqual(st["task_id"], "vt_old")
+        self.assertEqual(st["note_tag"], "keep")
+        self.assertEqual(st["pending_submit"]["status"], "pending_verification")
+        self.assertEqual(st["pending_submit"]["outcome"], "transport_error")
+
+        # Process 2: Restart with the SAME state file must refuse POST (0 HTTP calls).
+        op2 = ScriptedOpener(lambda *a: self.fail("must not call HTTP when pending_submit is present"))
+        c2, out2, err2 = run_main([
+            "--model", SEEDANCE_MODEL, "--prompt", "harbor shot", "--state-file", self.state_file
+        ], op2)
+        self.assertEqual((c2, out2), (3, ""))
+        self.assertEqual(len(op2.calls), 0)
+        self.assertIn("--list-recent", err2)
+        self.assertIn("--resume-task-id", err2)
+        self.assertIn("--clear-pending-submit", err2)
+
+        # Read-only modes (--dry-run, --list-recent, --resume-task-id) still work with 0 POSTs.
+        c_dry, out_dry, _ = run_main(["--dry-run", "--prompt", "harbor", "--state-file", self.state_file], op2)
+        self.assertEqual(c_dry, 0)
+        self.assertTrue(json.loads(out_dry)["dry_run"])
+
+        op_list = ScriptedOpener(base_routes({}, None, [], list_before=[{"id": "vt_verified", "status": "processing"}]))
+        c_list, out_list, _ = run_main(["--list-recent", "--state-file", self.state_file], op_list)
+        self.assertEqual(c_list, 0)
+        self.assertEqual(op_list.count("POST"), 0)
+        self.assertEqual(json.loads(out_list)["tasks"][0]["cost_status"], "pending_verification")
+
+        op_res = ScriptedOpener(lambda m, p, q, b: (200, {
+            "task": {"id": "vt_verified", "status": "completed", "outputs": []},
+            "usage": {"cost_usd": "0.55944"},
+        }))
+        c_res, out_res, _ = run_main([
+            "--resume-task-id", "vt_verified", "--poll-interval", "0", "--state-file", self.state_file
+        ], op_res)
+        self.assertEqual(c_res, 0)
+        self.assertEqual(op_res.count("POST"), 0)
+        # Resume must not silently clear pending_submit (user might have resumed an older task).
+        with open(self.state_file, encoding="utf-8") as f:
+            self.assertIn("pending_submit", json.load(f))
+
+        # Combining --clear-pending-submit with --prompt is refused (cannot bypass guard in a retry loop).
+        c_bad, _, _ = run_main([
+            "--clear-pending-submit", "--prompt", "harbor", "--state-file", self.state_file
+        ], op2)
+        self.assertEqual(c_bad, 2)
+        self.assertEqual(len(op2.calls), 0)
+
+        # Standalone --clear-pending-submit needs no API key, sends 0 HTTP, preserves vt_old.
+        out_clr, err_clr = io.StringIO(), io.StringIO()
+        env = dict(os.environ)
+        env.pop("HOPBASE_API_KEY", None)
+        with mock.patch.dict(os.environ, env, clear=True):
+            with contextlib.redirect_stdout(out_clr), contextlib.redirect_stderr(err_clr):
+                c_clr = ssp.main(["--clear-pending-submit", "--state-file", self.state_file], opener=op2)
+        self.assertEqual(c_clr, 0, err_clr.getvalue())
+        clr_json = json.loads(out_clr.getvalue())
+        self.assertTrue(clr_json["cleared_pending_submit"])
+        self.assertEqual(clr_json["preserved_task_id"], "vt_old")
+        self.assertEqual(clr_json["post_calls"], 0)
+        with open(self.state_file, encoding="utf-8") as f:
+            after_clr = json.load(f)
+        self.assertNotIn("pending_submit", after_clr)
+        self.assertEqual(after_clr["task_id"], "vt_old")
+        self.assertEqual(after_clr["note_tag"], "keep")
+
+        # After explicit verification and clear, a new submission is permitted.
+        op3 = ScriptedOpener(base_routes(
+            {},
+            (200, {"task": {"id": "vt_new", "status": "pending"}}),
+            [(200, {"task": {"id": "vt_new", "status": "completed", "outputs": []}, "usage": {"cost_usd": "0.55"}})],
+        ))
+        c3, out3, err3 = run_main([
+            "--model", SEEDANCE_MODEL, "--prompt", "harbor", "--poll-interval", "0", "--state-file", self.state_file
+        ], op3)
+        self.assertEqual(c3, 0, err3)
+        self.assertEqual(op3.count("POST", "/v1/video/generate"), 1)
+        self.assertEqual(json.loads(out3)["task_id"], "vt_new")
+        with open(self.state_file, encoding="utf-8") as f:
+            final_st = json.load(f)
+        self.assertEqual(final_st["task_id"], "vt_new")
+        self.assertEqual(final_st["previous_task_id"], "vt_old")
+        self.assertNotIn("pending_submit", final_st)
+
+    def test_state_file_never_stores_api_key_prompt_or_urls(self):
+        secret_prompt = "CONFIDENTIAL_PROMPT_TEXT with https://private.example.com/ref.png"
+        signed_url = "https://cdn.hop-base.com/signed-secret-video.mp4?sig=abc"
+        # First check during ambiguous submit (pending_submit persisted)
+        op_amb = ScriptedOpener(base_routes({}, socket.timeout("timeout"), {}))
+        c1, _, _ = run_main([
+            "--model", SEEDANCE_MODEL, "--prompt", secret_prompt, "--state-file", self.state_file
+        ], op_amb)
+        self.assertEqual(c1, 1)
+        with open(self.state_file, encoding="utf-8") as f:
+            raw_pending = f.read()
+        for forbidden in (TEST_KEY, "CONFIDENTIAL_PROMPT_TEXT", "http://", "https://", "hop-base.com", "private.example.com"):
+            self.assertNotIn(forbidden, raw_pending)
+
+        # Clear and run a successful completion with signed output URL
+        ssp.clear_pending_submit(self.state_file)
+        op_ok = ScriptedOpener(base_routes(
+            {},
+            (200, {"task": {"id": "vt_clean", "status": "pending"}}),
+            [(200, {"task": {"id": "vt_clean", "status": "completed", "outputs": [signed_url]},
+                    "usage": {"cost_usd": "0.55"}})],
+        ))
+        c2, _, err2 = run_main([
+            "--model", SEEDANCE_MODEL, "--prompt", secret_prompt, "--poll-interval", "0",
+            "--state-file", self.state_file
+        ], op_ok)
+        self.assertEqual(c2, 0, err2)
+        with open(self.state_file, encoding="utf-8") as f:
+            raw_done = f.read()
+        for forbidden in (TEST_KEY, "CONFIDENTIAL_PROMPT_TEXT", "http://", "https://", "hop-base.com", signed_url):
+            self.assertNotIn(forbidden, raw_done)
+
+    def test_concurrent_process_lock_blocks_second_submit_and_clear(self):
+        # Hold the lock from a real child process (POSIX) or StateFileLock to simulate a live concurrent writer.
+        lock_path = os.path.abspath(self.state_file) + ".lock"
+        if ssp.fcntl is not None:
+            child_code = (
+                "import fcntl, os, sys; "
+                "fd = os.open(sys.argv[1], os.O_CREAT | os.O_RDWR, 0o600); "
+                "fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB); "
+                "print('LOCKED', flush=True); "
+                "sys.stdin.read()"
+            )
+            proc = subprocess.Popen(
+                [sys.executable, "-c", child_code, lock_path],
+                stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True
+            )
+            try:
+                ready = proc.stdout.readline().strip()
+                self.assertEqual(ready, "LOCKED")
+                op = ScriptedOpener(lambda *a: self.fail("concurrent process must not send HTTP"))
+                c_sub, _, err_sub = run_main([
+                    "--model", SEEDANCE_MODEL, "--prompt", "race test", "--state-file", self.state_file
+                ], op)
+                self.assertEqual(c_sub, 3)
+                self.assertEqual(len(op.calls), 0)
+                self.assertIn("locked by another process", err_sub)
+
+                c_clr, _, err_clr = run_main([
+                    "--clear-pending-submit", "--state-file", self.state_file
+                ], op)
+                self.assertEqual(c_clr, 3)
+                self.assertIn("locked by another process", err_clr)
+            finally:
+                proc.stdin.close()
+                proc.stdout.close()
+                proc.stderr.close()
+                proc.wait(timeout=5)
+        else:
+            with ssp.StateFileLock(self.state_file):
+                op = ScriptedOpener(lambda *a: self.fail("concurrent process must not send HTTP"))
+                c_sub, _, _ = run_main([
+                    "--model", SEEDANCE_MODEL, "--prompt", "race test", "--state-file", self.state_file
+                ], op)
+                self.assertEqual(c_sub, 3)
+                self.assertEqual(len(op.calls), 0)
+
+    def test_fail_closed_on_corrupt_unwritable_or_empty_state_file(self):
+        op = ScriptedOpener(lambda *a: self.fail("must fail closed before any HTTP call"))
+        # 1. Corrupt JSON
+        bad_json = os.path.join(self.tmpdir, "corrupt.json")
+        with open(bad_json, "w", encoding="utf-8") as f:
+            f.write("{broken json")
+        c1, _, _ = run_main(["--model", SEEDANCE_MODEL, "--prompt", "x", "--state-file", bad_json], op)
+        self.assertEqual(c1, 3)
+
+        # 2. Non-object JSON
+        list_json = os.path.join(self.tmpdir, "list.json")
+        with open(list_json, "w", encoding="utf-8") as f:
+            f.write("[]")
+        c2, _, _ = run_main(["--model", SEEDANCE_MODEL, "--prompt", "x", "--state-file", list_json], op)
+        self.assertEqual(c2, 3)
+
+        # 3. Missing parent directory
+        missing_parent = os.path.join(self.tmpdir, "no_such_dir", "state.json")
+        c3, _, _ = run_main(["--model", SEEDANCE_MODEL, "--prompt", "x", "--state-file", missing_parent], op)
+        self.assertEqual(c3, 3)
+
+        # 4. Empty --state-file
+        c4, _, _ = run_main(["--model", SEEDANCE_MODEL, "--prompt", "x", "--state-file", ""], op)
+        self.assertEqual(c4, 3)
+        self.assertEqual(len(op.calls), 0)
+
+        # 5. Atomic state-file write failure right before POST must fail closed (0 POSTs)
+        op_fail_write = ScriptedOpener(base_routes({}, (200, {"task": {"id": "vt_never"}}), []))
+        with mock.patch.object(ssp, "_write_json_atomic", side_effect=ssp.StateFileError("disk full")):
+            c5, _, _ = run_main([
+                "--model", SEEDANCE_MODEL, "--prompt", "x", "--state-file", self.state_file
+            ], op_fail_write)
+        self.assertEqual(c5, 3)
+        self.assertEqual(op_fail_write.count("POST"), 0)
+
+    def test_definitive_402_restores_prior_state_without_stale_pending(self):
+        ssp.save_state(self.state_file, "vt_old", SEEDANCE_MODEL)
+        err_body = {"error": {"code": "insufficient_balance", "message": "not enough balance"}}
+        op = ScriptedOpener(base_routes({}, (402, err_body), []))
+        code, _, _ = run_main([
+            "--model", SEEDANCE_MODEL, "--prompt", "test", "--state-file", self.state_file
+        ], op)
+        self.assertEqual(code, 1)
+        self.assertEqual(op.count("POST", "/v1/video/generate"), 1)
+        with open(self.state_file, encoding="utf-8") as f:
+            restored = json.load(f)
+        self.assertEqual(restored["task_id"], "vt_old")
+        self.assertNotIn("pending_submit", restored)
+
+    def test_resume_missing_model_stays_unknown_and_missing_cost_is_pending(self):
+        # Completed without model or usage.cost_usd
+        op = ScriptedOpener(lambda m, p, q, b: (200, {
+            "task": {"id": "kt_unknown_model", "status": "completed", "outputs": []}
+        }))
+        code, out, err = run_main([
+            "--resume-task-id", "kt_unknown_model", "--poll-interval", "0", "--state-file", self.state_file
+        ], op)
+        self.assertEqual(code, 0)
+        self.assertEqual(op.count("POST"), 0)
+        data = json.loads(out)
+        self.assertEqual(data["model"], "unknown")
+        self.assertIsNone(data["cost_usd"])
+        self.assertEqual(data["cost_status"], "pending_verification")
+        self.assertIn("pending verification", data["note"].lower())
+        self.assertIn("pending verification", err.lower())
+
+        # Failed without usage.cost_usd must not claim $0 unbilled
+        op_fail = ScriptedOpener(lambda m, p, q, b: (200, {
+            "task": {"id": "kt_fail_nocost", "status": "failed"}
+        }))
+        code_f, out_f, err_f = run_main([
+            "--resume-task-id", "kt_fail_nocost", "--poll-interval", "0", "--state-file", self.state_file
+        ], op_fail)
+        self.assertEqual(code_f, 2)
+        self.assertEqual(op_fail.count("POST"), 0)
+        data_f = json.loads(out_f)
+        self.assertEqual(data_f["model"], "unknown")
+        self.assertIsNone(data_f["cost_usd"])
+        self.assertEqual(data_f["cost_status"], "pending_verification")
+        self.assertIn("pending verification", data_f["note"].lower())
+        self.assertIn("pending verification", err_f.lower())
 
     def test_single_writer_incomplete_or_unreliable_candidates_stop(self):
         now = time.time()

@@ -6,6 +6,8 @@ venv/
 .env
 .env.*
 seedance_last_task.json
+seedance_last_task.json.lock
 *.state.json
+*.state.json.lock
 outputs/
 .DS_Store
