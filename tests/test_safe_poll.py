@@ -141,6 +141,12 @@ def run_main(argv, opener):
 
 
 class SafePollClientTests(unittest.TestCase):
+    def test_offline_estimate_defaults_to_list_for_every_model(self):
+        for model in ssp.REFERENCE_PRICING_JSON["data"][0]["models"]:
+            estimate = ssp.estimate_cost(ssp.REFERENCE_PRICING_JSON, model["id"], 5, "720p")
+            self.assertEqual(estimate["cost_list_x_mult_usd"], estimate["cost_list_usd"])
+            self.assertEqual(estimate["group_mult"], "1")
+
     def setUp(self):
         temp_dir = tempfile.TemporaryDirectory(prefix="ssp_test_")
         self.addCleanup(temp_dir.cleanup)
@@ -156,7 +162,7 @@ class SafePollClientTests(unittest.TestCase):
                     "outputs": ["https://api.hop-base.com/signed-result.mp4"],
                     "usage": {"completion_tokens": 108000},
                 },
-                "usage": {"cost_usd": "0.55944", "cost": "3.804192", "currency": "CNY"},
+                "usage": {"cost_usd": "1.25", "cost": "8.50", "currency": "CNY"},
             }),
         ]
         op = ScriptedOpener(base_routes(
@@ -171,7 +177,7 @@ class SafePollClientTests(unittest.TestCase):
         self.assertEqual(data["task_id"], "vt_200")
         self.assertEqual(data["status"], "completed")
         self.assertEqual(data["completion_tokens"], 108000)
-        self.assertEqual(data["cost_usd"], "0.55944")
+        self.assertEqual(data["cost_usd"], "1.25")
         self.assertEqual(data["post_calls_in_process"], 1)
         self.assertEqual(op.count("POST", "/v1/video/generate"), 1)
         body = op.posts()[0]["payload"]
@@ -338,7 +344,7 @@ class SafePollClientTests(unittest.TestCase):
 
         op_res = ScriptedOpener(lambda m, p, q, b: (200, {
             "task": {"id": "vt_verified", "status": "completed", "outputs": []},
-            "usage": {"cost_usd": "0.55944"},
+            "usage": {"cost_usd": "1.25"},
         }))
         c_res, out_res, _ = run_main([
             "--resume-task-id", "vt_verified", "--poll-interval", "0", "--state-file", self.state_file
@@ -610,7 +616,7 @@ class SafePollClientTests(unittest.TestCase):
             "id": "vt_from_503", "status": "completed",
             "outputs": ["https://api.hop-base.com/vt_from_503.mp4"],
             "usage": {"completion_tokens": 108000},
-        }, "usage": {"cost_usd": "0.55944", "cost": "3.8", "currency": "CNY"}})]
+        }, "usage": {"cost_usd": "1.25", "cost": "8.50", "currency": "CNY"}})]
         op = ScriptedOpener(base_routes(
             {}, (503, {"error": {"message": "upstream temporarily unavailable"}}), {"vt_from_503": polls},
             list_after=list_after, list_before=[]))
@@ -621,7 +627,7 @@ class SafePollClientTests(unittest.TestCase):
         self.assertEqual(code, 0, err_s)
         data = json.loads(out)
         self.assertEqual(data["task_id"], "vt_from_503")
-        self.assertEqual(data["cost_usd"], "0.55944")
+        self.assertEqual(data["cost_usd"], "1.25")
         self.assertTrue(data["recovered_without_resubmit"])
         self.assertEqual(op.count("POST", "/v1/video/generate"), 1)
 
@@ -706,7 +712,7 @@ class SafePollClientTests(unittest.TestCase):
                 "task": {"id": "vt_existing_99", "model": SEEDANCE_MODEL, "status": "completed",
                          "outputs": ["https://api.hop-base.com/done.mp4"],
                          "usage": {"completion_tokens": 972000}},
-                "usage": {"cost_usd": "3.4263", "cost": "23.29884", "currency": "CNY"},
+                "usage": {"cost_usd": "2.50", "cost": "17.00", "currency": "CNY"},
             }
         op = ScriptedOpener(handler)
         code, out, err_s = run_main([
@@ -717,7 +723,7 @@ class SafePollClientTests(unittest.TestCase):
         data = json.loads(out)
         self.assertEqual(data["task_id"], "vt_existing_99")
         self.assertEqual(data["completion_tokens"], 972000)
-        self.assertEqual(data["cost_usd"], "3.4263")
+        self.assertEqual(data["cost_usd"], "2.50")
         self.assertEqual(data["post_calls_in_process"], 0)
         self.assertEqual(len(op.posts()), 0)
 
@@ -736,11 +742,11 @@ class SafePollClientTests(unittest.TestCase):
     def test_cost_extraction_reads_root_cost_usd_not_cny_cost(self):
         obj = {
             "task": {"id": "vt_x", "usage": {"completion_tokens": 108000}},
-            "usage": {"cost_usd": 0.55944, "cost": 3.804192, "currency": "CNY"},
+            "usage": {"cost_usd": 1.25, "cost": 8.50, "currency": "CNY"},
         }
         tokens, cost = ssp.extract_tokens_and_cost_usd(obj)
         self.assertEqual(tokens, 108000)
-        self.assertEqual(cost, Decimal("0.55944"))
+        self.assertEqual(cost, Decimal("1.25"))
         fail_obj = {"task": {"id": "vt_f", "status": "failed"}, "usage": {"cost_usd": 0, "cost": 0}}
         _, fcost = ssp.extract_tokens_and_cost_usd(fail_obj)
         self.assertEqual(fcost, Decimal("0"))
@@ -923,7 +929,9 @@ class SeoGeoFilesTests(unittest.TestCase):
         self.assertIn("Seedance 2.5", llms)
         self.assertIn("Seedance 2.6", llms)
         self.assertIn("Veo", llms)
-        self.assertIn("$10.7", llms)
+        self.assertIn("https://hop-base.com/pricing", llms)
+        self.assertIn("https://hop-base.com/#contact", llms)
+        self.assertNotIn("after std", llms.lower())
         self.assertIn("?tab=register&inv=d8cb8ays&utm_source=llms_txt", llms)
         self.assertIn("clean link without referral code", llms.lower())
         self.assertNotIn("//" + "login", llms)

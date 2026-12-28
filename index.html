@@ -69,7 +69,7 @@
       <strong>Availability honesty (verified 2026-12-25):</strong> HopBase currently lists <strong>Seedance 2.0, Seedance 2.5, and Seedance 2.5 Flash</strong> — <strong>no Seedance 2.6 and no Google Veo</strong> (0 model IDs in the live pricing feed). Always confirm reachability on your own key group with <code>GET /v1/models</code> ($0 preflight).
     </div>
     <div class="panel">
-      <strong>Video Walkthrough (EP1):</strong> Watch <a href="https://youtu.be/dSJHotzgc0s" target="_blank" rel="noopener">Kling 4.5 vs Seedance 2.5: Why a $1.10 AI Video Can Cost $2.20 ↗</a> on YouTube.<br>
+      <strong>Video Walkthrough (EP1):</strong> Watch <a href="https://youtu.be/dSJHotzgc0s" target="_blank" rel="noopener">Checking the status of a video task before retrying ↗</a> on YouTube.<br>
       <span class="muted">Covers GET vs POST timeout handling, free <code>GET /v1/video/tasks</code> inspection, and root <code>usage.cost_usd</code> verification.</span>
     </div>
     <p>
@@ -82,7 +82,7 @@
       <strong>Before You Pay — 4-Step Verification Path:</strong>
       <ol style="margin:6px 0 0;padding-left:20px;">
         <li><strong>Register:</strong> follow the email verification steps above. If you already have an account, use the clean link below to sign in.</li>
-        <li><strong>Check Recharge before paying:</strong> open the console <strong>Recharge</strong> page to inspect live credited amount, payment-method fee, and minimum top-up threshold before funding (a past Dec 23, 2026 preview showed $10 min top-up / ~$10.67 w/ card fee; live rates and fees vary by account and method).</li>
+        <li><strong>Before paying:</strong> check the live credit amount, payment-method fees and minimum top-up in your console.</li>
         <li><strong>Verify at $0:</strong> create a key with <code>Seedance overseas</code> or <code>Seedance China (Doubao)</code> and run <code>--check-models</code> (<code>$0 GET /v1/models</code>).</li>
         <li><strong>Check first settlement in-account:</strong> after your first real run, verify terminal <code>usage.cost_usd</code> (already includes your group multiplier — do not multiply again) and Console → Usage CSV.</li>
       </ol>
@@ -118,21 +118,10 @@
     </section>
 
     <section>
-      <h2>Verified Seedance 2.5 List Prices (Snapshot 2026-12-25)</h2>
-      <p class="muted">Source: <code>GET https://api.hop-base.com/api/v1/models/pricing</code> (official USD list prices per 1M video tokens before group multiplier; actual charge = list price × your key's group multiplier, settled in <code>usage.cost_usd</code>). Standard group multipliers from official announcement <code>media-and-models-update-20261204</code>.</p>
-      <table>
-        <thead>
-          <tr><th>Model ID</th><th>Group</th><th>Resolution</th><th>List no_ref ($/1M tok)</th><th>List with_ref ($/1M tok)</th><th>Std mult</th><th>5s 720p est. list / after std mult</th></tr>
-        </thead>
-        <tbody>
-          <tr><td><code>dreamina-seedance-2-5-260628</code></td><td>Seedance overseas</td><td>720p (480p same)</td><td>10.7</td><td>6.4</td><td>0.75</td><td>$1.1556 / $0.8667</td></tr>
-          <tr><td><code>dreamina-seedance-2-5-260628</code></td><td>Seedance overseas</td><td>1080p</td><td>11.7</td><td>7</td><td>0.75</td><td>—</td></tr>
-          <tr><td><code>dreamina-seedance-2-5-flash-261115</code></td><td>Seedance overseas</td><td>480p / 720p only</td><td>7</td><td>4.3</td><td>0.74</td><td>$0.756 / $0.55944</td></tr>
-          <tr><td><code>doubao-seedance-2-5-260628-a</code></td><td>Seedance China (Doubao)</td><td>720p (480p same)</td><td>10.294</td><td>6.176</td><td>0.67</td><td>$1.111752 / $0.74487384</td></tr>
-          <tr><td><code>doubao-seedance-2-5-flash-261115-a</code></td><td>Seedance China (Doubao)</td><td>480p / 720p only</td><td>6.765</td><td>4.118</td><td>0.65</td><td>—</td></tr>
-        </tbody>
-      </table>
-      <p class="muted">Estimates assume 16:9 reference pixels, 24 fps, 0s input video, no reference media (1280×720 → 108,000 tokens per 5s via <code>(duration × W × H × fps) ÷ 1024</code>); actual billing uses measured <code>task.usage.completion_tokens</code> and root <code>usage.cost_usd</code>. 4K's lower per-token rate still yields ~$4.5684 list for 5s 4K on Overseas 2.5 because 4K has 9× the pixels of 720p. Kling 4.5 Preview (<code>kling-v4-5-preview</code>) per-second list reference on HopBase: $0.2206/s at 1080p, $0.0588/s at 480p.</p>
+      <h2>Check the cost of a video task</h2>
+      <p>Record the model, resolution, duration and any reference video. The offline estimate uses a dated public list snapshot. Only the usage record can confirm what you paid.</p>
+      <p>For a batch of ad variants, keep a row for each new task ID. Check status before retrying a submission. Count a completed task once, even if its footage appears in several edits. If <code>usage.cost_usd</code> is missing, mark the cost as pending and check the console.</p>
+      <p><a href="https://hop-base.com/pricing">Official list prices</a> · <a href="https://hop-base.com/en/docs/reference/limits">Billing and limits</a> · <a href="https://hop-base.com/#contact">Enterprise enquiries</a></p>
       <p class="muted">Group mismatch returns 404: <code>dreamina-*</code> needs a key with <code>Seedance overseas</code> group; <code>doubao-*</code> (ends <code>-a</code>) needs <code>Seedance China (Doubao)</code> group. Completed video URLs expire 24 hours after completion (HTTP 410 afterwards) — download promptly.</p>
     </section>
 
@@ -171,13 +160,13 @@ python3 -m unittest discover -s tests</code></pre>
       <p><a class="btn" href="https://api.hop-base.com/login?tab=register&inv=d8cb8ays&amp;utm_source=github_pages&amp;utm_medium=tool&amp;utm_campaign=seedance25_safe_poll" target="_blank" rel="sponsored noopener">Open HopBase Registration (Seedance 2.5 listed now) ↗</a></p>
       <p>On Create account, enter your email and the six-digit verification code. Review the terms and check the box if you agree, then select Next. Backup link (if UTM params are stripped, keeps <code>tab=register&amp;inv=d8cb8ays</code>): <a href="https://api.hop-base.com/login?tab=register&inv=d8cb8ays" target="_blank" rel="sponsored noopener">https://api.hop-base.com/login?tab=register&amp;inv=d8cb8ays</a>.<br>
       I may earn a commission on eligible purchases through this partner link, at no extra cost to you (your pricing does not change; the author is an independent partner, not a HopBase employee, and no commission is earned merely from signup).</p>
-      <p>Note on costs: <code>GET /api/v1/models/pricing</code>, <code>GET /v1/models</code>, <code>GET /v1/usage</code>, and task polling <code>GET</code> are $0 and do not require a positive balance. Generating videos requires prepaid USD balance — check the console <strong>Recharge</strong> page before paying for live credited amount, payment-method fee, and minimum threshold (a past Dec 23, 2026 card checkout preview showed $10 min top-up / ~$10.67 w/ card fee; live rates and fees vary). No free trial credit or free generation key is promised here.</p>
+      <p>Generating video can incur charges. Before funding an account, review the credited amount, fees and minimum payment shown in your console. Confirm final usage by task ID.</p>
       <p>Same console without referral parameters: <a href="https://api.hop-base.com/login" rel="noopener">Clean link without referral code</a> · Official pricing page: <a href="https://hop-base.com/pricing" target="_blank" rel="noopener">hop-base.com/pricing</a> · Official docs: <a href="https://hop-base.com/en/docs/media/seedance" target="_blank" rel="noopener">Seedance</a> · <a href="https://hop-base.com/en/docs/media/kling" target="_blank" rel="noopener">Kling</a>.</p>
     </section>
   </main>
 
   <footer class="muted">
-    <p>Related tools by the same maintainer: <a href="https://detongz.github.io/video-api-cost-calculator/">AI Video API Cost Calculator</a> (Kling 4.5 / Seedance 2.5, Nano Banana 3 $0.0336 batch calc, DeepSeek UTC+8 peak clock) · <a href="https://detongz.github.io/video-api-arena/">Video API Arena</a> (spec comparator &amp; Opus 5.6 pitfalls). License: MIT.</p>
+    <p>Related tools by the same maintainer: <a href="https://detongz.github.io/video-api-cost-calculator/">AI Video API Cost Calculator</a> (Kling 4.5 / Seedance 2.5, Nano Banana 3 batch calculator, DeepSeek UTC+8 peak clock) · <a href="https://detongz.github.io/video-api-arena/">Video API Arena</a> (spec comparator &amp; Opus 5.6 pitfalls). License: MIT.</p>
   </footer>
 </body>
 </html>

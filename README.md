@@ -7,7 +7,7 @@ This Python 3.8+ client for Seedance 2.5 and 2.5 Flash attempts one video submis
 - **Live overview & AI-readable summary:** [Live tool page](https://detongz.github.io/seedance-2-5-safe-polling/) · [llms.txt](llms.txt) · [Single-file client `seedance_safe_poll.py`](seedance_safe_poll.py)
 - **Searchable scope:** Seedance 2.5 API Python client · Seedance 2.5 Flash timeout retry protection · Kling 4.5 / HTTP `202` task envelope status polling parser · async video API safe polling · anti double-billing guard · `usage.cost_usd` USD reconciliation.
 
-> **Video Walkthrough (EP1):** Watch [Kling 4.5 vs Seedance 2.5: Why a $1.10 AI Video Can Cost $2.20](https://youtu.be/dSJHotzgc0s) on YouTube.
+> **Video walkthrough:** [Checking the status of a video task before retrying](https://youtu.be/dSJHotzgc0s).
 > Covers GET vs POST timeout handling, free `GET /v1/video/tasks` inspection, and root `usage.cost_usd` verification.
 
 ## GET poll timeouts vs POST submit timeouts (and shared-account ownership)
@@ -53,7 +53,7 @@ It checks a timeout, HTTP 429, HTTP 503 and a 2xx response with no ID. In each c
 
 **Before You Pay — 4-Step Verification Path:**
 1. Use the registration link below and follow the email verification steps. If you already have an account, use the clean link without a referral code.
-2. Open the console **Recharge** page before paying to verify live credited amount, payment-method fee, and minimum top-up threshold (a past Dec 23, 2026 preview showed $10 minimum top-up / ~$10.67 w/ card fee; live rates and fees vary; no free trial credit is promised).
+2. Before paying, check the amount credited, payment-method fee and minimum top-up shown for your account in the console.
 3. Create an API key under **API Keys**, attach the matching Seedance group, and run `$0 GET /v1/models` (`--check-models`).
 4. After your first real run, verify your settled `usage.cost_usd` inside your account (final USD, multiplier already included) and Console → Usage CSV.
 
@@ -72,7 +72,7 @@ Attach the group that matches your model IDs (one key can include multiple group
 
 On overseas 2.5 standard, `1080p` and `4k` also depend on your group's supported tiers; where unavailable, the API returns **400** instead of downgrading. Seedance 2.5 Flash is `480p` / `720p` only.
 
-Note on costs: `GET /api/v1/models/pricing`, `GET /v1/models`, `GET /v1/usage`, and task polling `GET` are **$0** and do not require a positive balance (`GET /v1/models` also consumes no concurrency slot). Generating videos requires prepaid USD balance (minimum top-up **$10**, with any payment-method fee shown separately on the top-up page before you pay). No free trial credit or free generation key is promised here.
+Generating video can incur charges. Before funding an account, review the current amount credited, fees and minimum payment in the console. Check each completed task in Usage.
 
 ### Step 2 — Preview offline (no key, 0 HTTP calls)
 
@@ -151,7 +151,7 @@ python3 seedance_safe_poll.py --clear-pending-submit --state-file seedance_last_
 | `--single-writer-recovery` | off | Allow inference only on the original submission from an exclusive account. Keep off for shared accounts. |
 | `--dry-run` | off | Validate payload and print price estimate offline (0 HTTP calls, no key needed) |
 | `--check-models` | off | Call **$0 `GET /v1/models`** and exit (0 POSTs) |
-| `--group-mult` / `HOPBASE_GROUP_MULT` | model standard rate | Group multiplier used for pre-submit estimate display only |
+| `--group-mult` / `HOPBASE_GROUP_MULT` | 1 (list only) | Optional local estimate input. Keep account-specific terms out of shared files and logs. |
 | `--max-wait` | `1800` | Max seconds to poll before stopping with a resume hint (never resubmits) |
 | `--poll-interval` | `5` | Seconds between `GET /v1/video/tasks/{task_id}` calls |
 | `--extra-json` | none | JSON object for extra allowlisted fields (e.g. `omni_reference_task_type`); bad/ignored keys rejected |
@@ -197,45 +197,13 @@ Generic video scripts break when they mix Seedance's `200` wrapper with Kling-st
 
 Visibility detail: on single-task polling `GET /v1/video/tasks/{task_id}`, root `usage` money fields are returned **only to the API key that created the task** (and appear once the task reaches a terminal state). On the account-level task list `GET /v1/video/tasks`, finished tasks carry `cost_usd` inside each item's `usage`. If your client times out after 20–40 seconds while official reference generation time at 480p/720p is **2–5 minutes**, keep polling — do not resubmit.
 
-## Verified live list prices (snapshot 2026-12-25)
+## Check usage by task ID
 
-Source: `curl https://api.hop-base.com/api/v1/models/pricing` fetched **2026-12-25T06:08:11Z** (HTTP 200; official header `Cache-Control: public, max-age=300`). All values below are **USD list prices per 1,000,000 video tokens** (`price_unit: "token"`, **before group multiplier**). Verify anytime on the [public pricing JSON](https://api.hop-base.com/api/v1/models/pricing), [pricing page](https://hop-base.com/pricing), or [signed-in model plaza](https://api.hop-base.com/models).
+For current [official list prices](https://hop-base.com/pricing) and [billing rules](https://hop-base.com/en/docs/reference/limits), use the live documentation. For [enterprise enquiries](https://hop-base.com/#contact), include model ID, resolution, target clip length and expected monthly volume. Keep account terms private.
 
-Standard group multipliers come from HopBase's official public announcement `media-and-models-update-20261204` (effective Dec 4, 2026, also present in `GET https://api.hop-base.com/api/v1/settings/public` `announcement_history_json` today): Overseas 2.5 `0.75×`, Overseas 2.5 Flash `0.74×`, China 2.5 `0.67×`, China 2.5 Flash `0.65×`. Custom account discounts apply individually — **actual charge = list price × your key's group multiplier**, settled in `usage.cost_usd`.
-
-### Per-1M-token rates (`no_ref` = no reference media, `with_ref` = with reference media)
-
-| Model ID | Group | Resolution | List `no_ref` ($/1M) | List `with_ref` ($/1M) | Standard mult | Eff. `no_ref` after std mult ($/1M) |
-| --- | --- | --- | ---: | ---: | ---: | ---: |
-| `dreamina-seedance-2-5-260628` | Overseas | 480p / 720p (same rate) | 10.7 | 6.4 | 0.75 | 8.025 |
-| `dreamina-seedance-2-5-260628` | Overseas | 1080p | 11.7 | 7 | 0.75 | 8.775 |
-| `dreamina-seedance-2-5-260628` | Overseas | 4k | 4.7 | 2.9 | 0.75 | 3.525 |
-| `dreamina-seedance-2-5-flash-261115` | Overseas | 480p / 720p (only these) | 7 | 4.3 | 0.74 | 5.18 |
-| `doubao-seedance-2-5-260628-a` | China | 480p / 720p | 10.294 | 6.176 | 0.67 | 6.89698 |
-| `doubao-seedance-2-5-260628-a` | China | 1080p | 11.324 | 6.765 | 0.67 | 7.58708 |
-| `doubao-seedance-2-5-260628-a` | China | 4k | 4.559 | 2.794 | 0.67 | 3.05453 |
-| `doubao-seedance-2-5-flash-261115-a` | China | 480p / 720p (only these) | 6.765 | 4.118 | 0.65 | 4.39725 |
-
-Flash has no `1080p_*` or `4k_*` keys in `video_tokens` at all — trust the `video_tokens` keys over marketing copy. Request `resolution` uses lowercase `"4k"` (matching official `seedance-25-flash-4k-20261119` announcement and API error messages such as `got 4k`); the client normalizes input with `.lower()`.
-
-### Per-clip estimates (explicit token assumption, not a receipt)
-
-Seedance bills by **actual** `task.usage.completion_tokens`, known only after completion. Estimates below assume **16:9 reference pixel dimensions, 24 fps, 0s input video, no reference media (`no_ref`)**, using `(duration × width × height × 24) ÷ 1024` (integer floor on tokens), which reproduces official 5s list examples (`$1.156` at 720p, `$0.76` Flash 720p, `$2.843` at 1080p, `$4.568` at 4K). Reference pixel bases: `480p = 854×480`, `720p = 1280×720`, `1080p = 1920×1080`, `4k = 3840×2160`. BytePlus's official formula is `(input video seconds + output video seconds) × W × H × fps ÷ 1024`; input reference videos add billable seconds and trigger minimum-token rules, which is why `_with_ref` has a lower unit rate but often a **higher total**.
-
-**4K trap:** 4K's per-token rate (`$4.70/1M` Overseas `no_ref`) looks 56% cheaper than 720p (`$10.70/1M`), but 4K has 9× the pixels of 720p (4× that of 1080p), so a 5s 4K clip costs **$4.5684 list vs $1.1556 at 720p (~3.95×)**.
-
-| Model (Overseas unless noted) | Resolution | Duration | Est. tokens | Est. list USD (1×) | Est. USD after standard group mult |
-| --- | --- | ---: | ---: | ---: | ---: |
-| 2.5 (`dreamina-seedance-2-5-260628`) | 720p | 5s | 108,000 | $1.1556 | $0.8667 (0.75×) |
-| 2.5 (`dreamina-seedance-2-5-260628`) | 720p | 15s | 324,000 | $3.4668 | $2.6001 (0.75×) |
-| 2.5 Flash (`dreamina-seedance-2-5-flash-261115`) | 720p | 5s | 108,000 | $0.756 | $0.55944 (0.74×) |
-| 2.5 Flash (`dreamina-seedance-2-5-flash-261115`) | 720p | 15s | 324,000 | $2.268 | $1.67832 (0.74×) |
-| 2.5 (`dreamina-seedance-2-5-260628`) | 1080p | 5s | 243,000 | $2.8431 | $2.132325 (0.75×) |
-| 2.5 (`dreamina-seedance-2-5-260628`) | 1080p | 15s | 729,000 | $8.5293 | $6.396975 (0.75×) |
-| 2.5 (`dreamina-seedance-2-5-260628`) | 4k | 5s | 972,000 | $4.5684 | $3.4263 (0.75×) |
-| 2.5 (`dreamina-seedance-2-5-260628`) | 4k | 15s | 2,916,000 | $13.7052 | $10.2789 (0.75×) |
-| China 2.5 (`doubao-seedance-2-5-260628-a`) | 720p | 5s | 108,000 | $1.111752 | $0.74487384 (0.67×) |
-| China 2.5 Flash (`doubao-seedance-2-5-flash-261115-a`) | 720p | 5s | 108,000 | $0.73062 | $0.474903 (0.65×) |
+- Before submitting, check the model, duration, resolution and whether you are using a reference video. The offline estimator uses a dated public list snapshot. It cannot determine what an account will pay.
+- If a submission times out, check the task status before resubmitting. Count each unique task ID once. Keep missing charges pending and check the console.
+- If a client requests three openings, separate new generations from reused footage in the production log. A new edit does not necessarily mean another model request.
 
 After each run, reconcile with `usage.cost_usd` from the completed task (and your console Usage page). `GET /v1/usage` balance deltas mix in other concurrent jobs and are only a rough cross-check.
 

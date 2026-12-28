@@ -86,12 +86,7 @@ REFERENCE_VIDEO_TOKENS = {
         "720p_no_ref": 6.765, "720p_with_ref": 4.118,
     },
 }
-STANDARD_GROUP_MULT = {
-    "dreamina-seedance-2-5-260628": "0.75",
-    "dreamina-seedance-2-5-flash-261115": "0.74",
-    "doubao-seedance-2-5-260628-a": "0.67",
-    "doubao-seedance-2-5-flash-261115-a": "0.65",
-}
+# No bundled customer or group rates. Only list-price estimates are public.
 REFERENCE_PRICING_JSON = {
     "data": [{
         "platform": "seedance",
@@ -264,7 +259,7 @@ def estimate_cost(pricing_json, model_id, duration_s, resolution,
     vt = model_info["video_tokens"]
     tier_key = resolution + ("_with_ref" if with_ref or input_video_s > 0 else "_no_ref")
     unit_list = dec(vt[tier_key])
-    mult = dec(group_mult if group_mult is not None else STANDARD_GROUP_MULT.get(model_id, "1"))
+    mult = dec(group_mult if group_mult is not None else "1")
     tokens = estimate_tokens(duration_s, resolution, input_video_s)
     cost_list = unit_list * tokens / Decimal(1000000)
     return {
@@ -276,7 +271,7 @@ def estimate_cost(pricing_json, model_id, duration_s, resolution,
         "group_mult": dec_str(mult),
         "cost_list_usd": dec_str(cost_list),
         "cost_list_x_mult_usd": dec_str(cost_list * mult),
-        "note": "ESTIMATE only (24fps, stated resolution pixels, no ref unless flagged). Actual charge is root usage.cost_usd = list x group multiplier.",
+        "note": "ESTIMATE only (24fps, stated resolution pixels, no ref unless flagged). The default estimate uses list price only. Check the final root usage.cost_usd for actual charges.",
     }
 
 
@@ -760,7 +755,7 @@ def run_job(args, client, sleep=None, monotonic=None):
                           max_errors=args.max_poll_errors, sleep=sleep, monotonic=monotonic)
         return _finalize_job_result(args, client, resume_tid, final, False, True)
 
-    group_mult = args.group_mult or os.environ.get("HOPBASE_GROUP_MULT") or STANDARD_GROUP_MULT.get(args.model, "1")
+    group_mult = args.group_mult or os.environ.get("HOPBASE_GROUP_MULT") or "1"
     local_est = estimate_cost(REFERENCE_PRICING_JSON, args.model, args.duration, args.resolution, group_mult=group_mult)
     payload = build_payload(
         args.model, args.prompt, args.duration, local_est["resolution"],
@@ -801,8 +796,8 @@ def run_job(args, client, sleep=None, monotonic=None):
             if known_ids is None:
                 print("warning: task list unavailable. Any lost ID will require manual verification.",
                       file=sys.stderr)
-        print("estimate: {} tok / list=${} / list*{}=${} (actual = root usage.cost_usd)".format(
-            est["tokens_est"], est["cost_list_usd"], est["group_mult"], est["cost_list_x_mult_usd"]), file=sys.stderr)
+        print("estimate: {} tok / public list=${} (verify final usage.cost_usd)".format(
+            est["tokens_est"], est["cost_list_usd"]), file=sys.stderr)
 
         started_wall = time.time()
         # Persist pending_submit BEFORE POST (fail-closed, preserves existing task data,
@@ -894,7 +889,7 @@ def build_arg_parser():
     p.add_argument("--generate-audio", action="store_true")
     p.add_argument("--allow-auto-duration", action="store_true",
                    help="Allow duration=-1 (model auto duration; reserves 30s balance at submit)")
-    p.add_argument("--group-mult", default=None, help="Group multiplier for estimate display only")
+    p.add_argument("--group-mult", default=None, help="Optional private estimate factor. Defaults to list price only.")
     p.add_argument("--job-id", default=None)
     p.add_argument("--resume-task-id", default=None, help="Existing task ID to poll (0 POST requests)")
     p.add_argument("--single-writer-recovery", action="store_true",

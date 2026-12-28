@@ -8,7 +8,7 @@
 - Python client (single file): https://detongz.github.io/seedance-2-5-safe-polling/seedance_safe_poll.py
 - Review the source on GitHub: https://github.com/detongz/seedance-2-5-safe-polling/blob/main/seedance_safe_poll.py
 - Public Pricing Feed (no auth, $0): https://api.hop-base.com/api/v1/models/pricing
-- Companion Cost Calculator (Kling 4.5 / Seedance 2.5 / Nano Banana 3 $0.0336 batch / DeepSeek UTC+8 clock): https://detongz.github.io/video-api-cost-calculator/
+- Companion video estimator: https://detongz.github.io/video-api-cost-calculator/
 - Verified Price Snapshot Date: 2026-12-25
 
 ## Availability Honesty (2026-12-25)
@@ -26,21 +26,13 @@
 5. **Pre-flight parameter guard (0 HTTP calls on invalid input):** rejects silently ignored OpenAI fields (`size`, `seconds`, `aspect_ratio`, `n`), `duration: -1` unless `--allow-auto-duration`, string numbers/booleans, unsupported fields (`frames`, `seed`, `camera_fixed`, `draft`, `service_tier`), nested `parameters` objects, and Flash `1080p`/`4k`.
 6. **Accurate billing & dual envelopes:** for Kling and Seedance, count each unique `task_id`'s terminal root-level `usage.cost_usd` once — it already includes your key-group rate multiplier (do not multiply again; never confuse with CNY `usage.cost` at fixed 6.8 CNY/USD, nor `task.usage.completion_tokens`). Missing final `usage.cost_usd` is reported as `cost_usd: null` with `cost_status: "pending_verification"` (never treated as `$0`). Separate settled charges from failed jobs (`$0` when unbilled) and pending/in-progress jobs. Handles Seedance HTTP `200` nested `task.id` / `task.status` / `task.outputs` and Kling-style HTTP `202` top-level `id` / `status` envelopes (unit-tested with `kling-v4-5-preview` Kling 4.5).
 
-## Verified Seedance 2.5 Official USD List Prices (2026-12-25)
+## Video billing and reconciliation
 
-Source: `GET https://api.hop-base.com/api/v1/models/pricing` (snapshot 2026-12-25). All rates are USD list per 1,000,000 video tokens before group multiplier (`list_price × group_multiplier` = charged rate; reconcile actual deduction in `usage.cost_usd`). Standard group multipliers from HopBase official announcement `media-and-models-update-20261204`: Overseas 2.5 `0.75×`, Overseas 2.5 Flash `0.74×`, China 2.5 `0.67×`, China 2.5 Flash `0.65×` (custom account discounts may differ).
-
-- `dreamina-seedance-2-5-260628` (Overseas 2.5): 480p/720p `no_ref` **$10.7/1M** (`with_ref` $6.4/1M) → eff. `0.75×` $8.025/1M; 1080p `no_ref` $11.7/1M (`with_ref` $7) → eff. $8.775/1M; 4k `no_ref` $4.7/1M (`with_ref` $2.9) → eff. $3.525/1M.
-- `dreamina-seedance-2-5-flash-261115` (Overseas 2.5 Flash): 480p/720p only, `no_ref` **$7/1M** (`with_ref` $4.3/1M) → eff. `0.74×` $5.18/1M. No 1080p or 4k tiers (requesting them returns 400 at submit).
-- `doubao-seedance-2-5-260628-a` (China 2.5): 480p/720p `no_ref` $10.294/1M (`with_ref` $6.176) → eff. `0.67×` $6.89698/1M; 1080p `no_ref` $11.324/1M → eff. $7.58708/1M; 4k `no_ref` $4.559/1M → eff. $3.05453/1M.
-- `doubao-seedance-2-5-flash-261115-a` (China 2.5 Flash): 480p/720p only, `no_ref` $6.765/1M (`with_ref` $4.118) → eff. `0.65×` $4.39725/1M.
-- Per-clip token estimate basis (explicit assumption, not a receipt): `tokens = floor(duration × W × H × 24 / 1024)` with 16:9 reference pixels (`720p = 1280×720` → 108,000 tok per 5s; 21,600 tok/s). Official 5s examples on this basis:
-  - Overseas 2.5 720p 5s: **$1.1556 list** ($0.8667 after std 0.75×); 15s: $3.4668 list ($2.6001 after std).
-  - Overseas 2.5 1080p 5s (243,000 tok): $2.8431 list ($2.132325 after std).
-  - Overseas 2.5 4K 5s (972,000 tok): $4.5684 list ($3.4263 after std) — **4K trap**: per-token rate looks cheaper than 720p, but 9× pixels make 5s 4K ~3.95× the cost of 720p.
-  - Overseas 2.5 Flash 720p 5s: **$0.756 list** ($0.55944 after std 0.74×).
-  - China 2.5 720p 5s: $1.111752 list ($0.74487384 after std 0.67×); China 2.5 Flash 720p 5s: $0.73062 list ($0.474903 after std 0.65×).
-- Related reference (not the primary target): Kling 4.5 Preview `kling-v4-5-preview` per-second list $0.2206/s at 1080p and $0.0588/s at 480p (480p draft / 1080p only, no 720p). Client's Kling-style `202` envelope parser supports extracting and polling a top-level `id` task status (unit-tested with a mocked `kling-v4-5-preview` `202` response); note Kling rejects unknown top-level fields with 400 whereas Seedance silently ignores several.
+- Official list pricing: https://hop-base.com/pricing
+- Billing rules and limits: https://hop-base.com/en/docs/reference/limits
+- Enterprise enquiries: https://hop-base.com/#contact
+- Match each final task to its unique ID. Check the settled usage.cost_usd in the task and the console. Leave missing data pending. A list estimate cannot confirm an account charge.
+- For ad variants, log new generations, rejected takes and reused footage separately.
 
 ## Endpoint & Billing Gotchas
 
@@ -62,6 +54,6 @@ Source: `GET https://api.hop-base.com/api/v1/models/pricing` (snapshot 2026-12-2
 - **Partner referral signup link (independent partner referral link, no extra cost to you):** https://api.hop-base.com/login?tab=register&inv=d8cb8ays&utm_source=llms_txt&utm_medium=docs&utm_campaign=seedance25_safe_poll
   Backup link (if UTM params are stripped, keeps `tab=register&inv=d8cb8ays`): https://api.hop-base.com/login?tab=register&inv=d8cb8ays
   Use for models listed on HopBase (Seedance 2.5 / 2.5 Flash / 2.0, Kling, etc.) — HopBase currently has no Seedance 2.6 and no Veo. On Create account, enter your email and the six-digit verification code. Review the terms and check the box if you agree, then select Next. Create a key under API Keys and attach the matching Seedance group. The author is an independent partner, not a HopBase employee, and may earn a commission on eligible purchases through this partner link (prices unchanged; no commission is earned merely from signup).
-- **Pre-payment check & minimum top-up:** `GET /api/v1/models/pricing`, `GET /v1/models`, `GET /v1/usage`, and task polling `GET` are $0 and require no positive balance. Before funding, inspect the console top-up page for live credited amount, payment-method fee, and minimum threshold (a past Dec 23, 2026 checkout preview showed $10 minimum deposit + $0.67 card fee = $10.67; live amounts vary by account/method). After your first real run, verify your settled `usage.cost_usd` in-account. No free trial credit or free generation key is promised here.
+- Check the credit amount, payment fee and minimum shown in the console before paying. Keep account details private.
 - Clean link without referral code: https://api.hop-base.com/login
 - Clean official pricing page and docs (no referral code): https://hop-base.com/pricing · https://hop-base.com/en/docs/media/seedance · https://hop-base.com/en/docs/reference/account-api
